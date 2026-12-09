@@ -1,0 +1,80 @@
+# Euaggelion AI Trading Web
+
+**INTELLIGENCE. STRATEGY. EXECUTION.**
+
+A production-grade, AI-powered trading platform that connects to **Deriv MT5** accounts, runs deterministic strategy engines, gates every order through a hard risk engine, and drives everything through a conversational AI trading assistant.
+
+---
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  Next.js 15 App Router (React 19 + Tailwind + TS strict)    │
+│  Landing · Auth · Dashboard · Marketplace · Monitor · Admin │
+├─────────────────────────────────────────────────────────────┤
+│  API layer (route handlers + zod validation + sessions)     │
+├──────────┬──────────────┬───────────────┬───────────────────┤
+│ AI layer │ Strategy     │ Risk engine   │ Execution engine  │
+│ (LLM +   │ engine       │ (deterministic│ (MetaApi bridge,  │
+│ tools)   │ (10 rules)   │ gate, final)  │ audited)          │
+├──────────┴──────────────┴───────────────┴───────────────────┤
+│ Deriv WS API client · Market data · Indicators · AES-GCM    │
+├─────────────────────────────────────────────────────────────┤
+│ PostgreSQL (Prisma 6) · Audit logs · Notifications          │
+└─────────────────────────────────────────────────────────────┘
+```
+
+The four engines are separated and independently testable:
+
+- **AI layer** (`src/server/ai/`) — Mistral LLM with tool-calling (12 server-side tools). It can *propose* and *request*, never bypass: every tool call is audited and every order passes the deterministic risk gate.
+- **Strategy engine** (`src/server/strategies/`) — 10 fully implemented, deterministic rule evaluators (Trend Following, Scalping, MA Crossover, RSI Reversal, MACD Momentum, Breakout, Support/Resistance, Smart Money Concepts, Price Action, Custom AI). The LLM only orchestrates; signals come from code.
+- **Risk engine** (`src/server/risk.ts`) — final authority on every proposal: emergency stop, pause, session windows, risk %/trade, lot caps, SL/TP requirements, max simultaneous positions, max trades/day, daily loss and drawdown protection. The AI cannot override it.
+- **Execution engine** (`src/server/execution.ts`) — order routing via a server-side MT5 bridge, execution verification, idempotent proposal state machine, full audit of request and broker response.
+
+## Integrations (honesty model)
+
+No simulated connections, no invented prices, no fake fills:
+
+| Integration | Env vars | Without configuration |
+|---|---|---|
+| Deriv API (real WebSocket to `ws.derivws.com`) | `DERIV_APP_ID`, `DERIV_API_ENDPOINT` | Account connection and market data fail honestly with connection-required status |
+| Conversational AI | `MISTRAL_API_KEY`, `MISTRAL_MODEL` | Falls back to a deterministic command parser (clearly disclosed in-chat) |
+| MT5 order routing | `MT5_BRIDGE_PROVIDER=metaapi`, `METAAPI_TOKEN`, `METAAPI_ACCOUNT_ID` | Proposals/approvals work end-to-end; execution returns an explicit *bridge not configured* result — never a fake fill |
+| Payments | provider to be added in `src/app/api/subscription` | Paid tier changes are blocked with HTTP 402; nothing pretends to be purchased |
+| Email (password reset) | SMTP provider to be added | Reset tokens are created and shown in the API response path only; the UI states delivery is not configured |
+
+Backtests, and every screen that cannot reach live data, are explicitly labelled as simulated/unavailable. Demo and real MT5 accounts are distinct environments that are never silently switched.
+
+## Getting started
+
+```bash
+# 1. PostgreSQL
+createdb euaggelion
+
+# 2. Configure
+cp .env.example .env
+#    set DATABASE_URL, AUTH_SECRET, ENCRYPTION_KEY (openssl rand -hex 32)
+#    optionally: DERIV_APP_ID, MISTRAL_API_KEY, METAAPI_TOKEN, ADMIN_EMAILS
+
+# 3. Install, schema, run
+npm install
+npx prisma db push
+npm run dev            # http://localhost:3000
+```
+
+Scripts: `npm run build` (prisma generate + next build), `npm run typecheck`, `npm run db:generate | db:push | db:migrate`.
+
+The **first registered user becomes an administrator** (or any email listed in `ADMIN_EMAILS`).
+
+## Security
+
+- Deriv API tokens encrypted at rest with **AES-256-GCM**; never returned to the frontend.
+- DB-backed sessions: httpOnly cookie holding a JWT whose `sid` maps to a hashed session token; bcrypt (cost 12) passwords; reset tokens invalidate all sessions.
+- Strict per-user data isolation on every query; admin endpoints gated server-side; administrators never see plaintext credentials.
+- Audit log (`AuditLog`) records every AI command, trade proposal, approval, execution request and broker response.
+- Live trading requires an explicit activation mode plus a separately confirmed `FULLY_AUTOMATIC` authorization.
+
+## Risk disclaimer
+
+Trading CFDs and synthetic indices carries a high level of risk. Nothing in this platform is financial advice, and no strategy, backtest or AI response guarantees profits or a win rate. Test on demo accounts first.
