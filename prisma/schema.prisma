@@ -1,0 +1,391 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum AccountKind {
+  DEMO
+  REAL
+}
+
+enum ConnectionStatus {
+  CONNECTED
+  FAILED
+  DISCONNECTED
+  REQUIRES_ATTENTION
+}
+
+enum OperatingMode {
+  ANALYSIS
+  SEMI_AUTOMATIC
+  FULLY_AUTOMATIC
+}
+
+enum StrategyMode {
+  ANALYSIS_ONLY
+  DEMO
+  LIVE
+}
+
+enum ProposalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXECUTED
+  EXECUTION_FAILED
+  EXPIRED
+}
+
+enum TradeStatus {
+  OPEN
+  CLOSED
+  REJECTED
+  FAILED
+}
+
+enum TradeDirection {
+  BUY
+  SELL
+}
+
+enum TradeSource {
+  AI
+  MANUAL
+}
+
+enum NotificationKind {
+  OPPORTUNITY
+  TRADE_OPENED
+  TRADE_CLOSED
+  STOP_LOSS
+  TAKE_PROFIT
+  RISK_LIMIT
+  CONNECTION_LOST
+  AI_PAUSED
+  CONNECTION_ATTENTION
+  SYSTEM
+}
+
+enum PlanTier {
+  FREE_TRIAL
+  BASIC
+  PROFESSIONAL
+  PREMIUM_AI
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+}
+
+model User {
+  id            String   @id @default(uuid())
+  email         String   @unique
+  passwordHash  String
+  name          String
+  role          Role     @default(USER)
+  aiMemory      Json     @default("{}")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  sessions      Session[]
+  passwordResets PasswordReset[]
+  accounts      TradingAccount[]
+  riskSettings  RiskSettings?
+  activations   StrategyActivation[]
+  trades        Trade[]
+  proposals     TradeProposal[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+  conversations AiConversation[]
+  backtests     BacktestRun[]
+  subscription  Subscription?
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  userId    String
+  tokenHash String   @unique
+  userAgent String?
+  ip        String?
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model PasswordReset {
+  id        String   @id @default(uuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model TradingAccount {
+  id               String           @id @default(uuid())
+  userId           String
+  provider         String           @default("deriv_mt5")
+  login            String
+  server           String?
+  broker           String?
+  currency         String           @default("USD")
+  kind             AccountKind
+  status           ConnectionStatus @default(REQUIRES_ATTENTION)
+  credentialCipher String
+  credentialIv     String
+  credentialTag    String
+  balance          Float            @default(0)
+  equity           Float            @default(0)
+  margin           Float            @default(0)
+  freeMargin       Float            @default(0)
+  floatingPnl      Float            @default(0)
+  lastSyncAt       DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trades  Trade[]
+  proposals TradeProposal[]
+
+  @@unique([userId, provider, login])
+  @@index([userId])
+}
+
+model RiskSettings {
+  id                      String        @id @default(uuid())
+  userId                  String        @unique
+  riskPercentPerTrade     Float         @default(1)
+  maxDailyLossPercent     Float         @default(5)
+  maxTradesPerDay         Int           @default(10)
+  maxSimultaneousPositions Int          @default(3)
+  maxLotSize              Float         @default(0.5)
+  requireStopLoss         Boolean       @default(true)
+  requireTakeProfit       Boolean       @default(true)
+  maxDrawdownPercent      Float         @default(20)
+  sessionStartHour        Int           @default(0)
+  sessionEndHour          Int           @default(24)
+  tradingPaused           Boolean       @default(false)
+  emergencyStop           Boolean       @default(false)
+  operatingMode           OperatingMode @default(ANALYSIS)
+  fullAutomationConfirmedAt DateTime?
+  updatedAt               DateTime      @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Strategy {
+  id                String   @id
+  name              String
+  tagline           String
+  description       String
+  methodology       String
+  marketConditions  String[]
+  instruments       String[]
+  timeframes        String[]
+  indicators        String[]
+  entryConditions   String[]
+  exitConditions    String[]
+  stopLossRules     String[]
+  takeProfitRules   String[]
+  riskLevel         String
+  defaultConfig     Json
+  enabled           Boolean  @default(true)
+  backtestSummary   Json?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  activations StrategyActivation[]
+}
+
+model StrategyActivation {
+  id             String       @id @default(uuid())
+  userId         String
+  strategyId     String
+  mode           StrategyMode @default(ANALYSIS_ONLY)
+  instruments    String[]
+  timeframe      String       @default("M15")
+  config         Json
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  strategy Strategy @relation(fields: [strategyId], references: [id], onDelete: Cascade)
+  trades   Trade[]
+  proposals TradeProposal[]
+
+  @@unique([userId, strategyId])
+  @@index([userId])
+}
+
+model TradeProposal {
+  id             String         @id @default(uuid())
+  userId         String
+  accountId      String?
+  activationId   String?
+  instrument     String
+  direction      TradeDirection
+  lotSize        Float
+  entryPrice     Float?
+  stopLoss       Float?
+  takeProfit     Float?
+  confidence     Float?
+  rationale      String
+  riskCheck      Json
+  status         ProposalStatus @default(PENDING)
+  rejectionReason String?
+  createdAt      DateTime       @default(now())
+  decidedAt      DateTime?
+  executedAt     DateTime?
+
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account   TradingAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  activation StrategyActivation? @relation(fields: [activationId], references: [id], onDelete: SetNull)
+  trades    Trade[]
+
+  @@index([userId, status])
+}
+
+model Trade {
+  id             String         @id @default(uuid())
+  userId         String
+  accountId      String?
+  activationId   String?
+  proposalId     String?
+  brokerTicket   String?
+  instrument     String
+  direction      TradeDirection
+  lotSize        Float
+  entryPrice     Float
+  currentPrice   Float
+  stopLoss       Float?
+  takeProfit     Float?
+  floatingPnl    Float          @default(0)
+  closedPnl      Float?
+  status         TradeStatus    @default(OPEN)
+  source         TradeSource    @default(AI)
+  strategyId     String?
+  openedAt       DateTime       @default(now())
+  closedAt       DateTime?
+  executionNote  String?
+
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account    TradingAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  activation StrategyActivation? @relation(fields: [activationId], references: [id], onDelete: SetNull)
+  proposal   TradeProposal?  @relation(fields: [proposalId], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@index([userId, openedAt])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?
+  category   String
+  action     String
+  detail     Json     @default("{}")
+  createdAt  DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([category, createdAt])
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  kind      NotificationKind
+  title     String
+  body      String
+  read      Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read])
+}
+
+model AiConversation {
+  id        String   @id @default(uuid())
+  userId    String
+  title     String   @default("New conversation")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages AiMessage[]
+
+  @@index([userId])
+}
+
+model AiMessage {
+  id             String   @id @default(uuid())
+  conversationId String
+  role           String
+  content        String
+  meta           Json     @default("{}")
+  createdAt      DateTime @default(now())
+
+  conversation AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+}
+
+model BacktestRun {
+  id            String   @id @default(uuid())
+  userId        String
+  strategyId    String
+  instrument    String
+  timeframe     String
+  dateFrom      DateTime
+  dateTo        DateTime
+  params        Json
+  result        Json
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model Subscription {
+  id        String             @id @default(uuid())
+  userId    String             @unique
+  tier      PlanTier           @default(FREE_TRIAL)
+  status    SubscriptionStatus @default(TRIALING)
+  trialEndsAt DateTime?
+  renewsAt  DateTime?
+  provider  String?
+  externalRef String?
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model PlatformSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
