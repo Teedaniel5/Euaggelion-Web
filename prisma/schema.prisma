@@ -148,6 +148,12 @@ model TradingAccount {
   login            String
   otpAccountId     String?
   server           String?
+  bridgeAccountId  String?
+  bridgeRegion     String?
+  mt5Server        String?
+  mt5PasswordCipher String?
+  mt5PasswordIv    String?
+  mt5PasswordTag   String?
   broker           String?
   currency         String           @default("USD")
   kind             AccountKind

@@ -3,6 +3,7 @@ import { decryptSecret, encryptSecret } from "./crypto";
 import {
   listDerivAccounts, verifyDerivToken, getAccountBalance, getMt5Summary, DerivError,
 } from "./deriv";
+import { provisionMetaApiAccount, getBridgeAccountInfo, type ProvisionInput } from "./mt5Bridge";
 import { notify } from "./notify";
 import { audit } from "./audit";
 
@@ -100,6 +101,75 @@ export async function connectDerivAccount(
   }
 }
 
+export type Mt5ConnectResult = { ok: boolean; account?: { login: string; kind: "DEMO" | "REAL"; server: string | null; currency: string; balance: number }; error?: string };
+
+export async function connectMt5Account(
+  userId: string,
+  input: ProvisionInput
+): Promise<Mt5ConnectResult> {
+  try {
+    const { bridgeAccountId, info } = await provisionMetaApiAccount(input);
+    const serverName = (info.server ?? input.server ?? "").toString();
+    const kind: "DEMO" | "REAL" = /demo|virtual/i.test(serverName) ? "DEMO" : "REAL";
+    const tokenEnc = encryptSecret(input.authToken);
+    const passEnc = encryptSecret(input.password);
+    const balance = info.balance ?? 0;
+    const currency = info.currency ?? "USD";
+    const row = await prisma.tradingAccount.upsert({
+      where: { userId_provider_login: { userId, provider: "metaapi_mt5", login: input.login } },
+      create: {
+        userId,
+        provider: "metaapi_mt5",
+        login: input.login,
+        bridgeAccountId,
+        bridgeRegion: input.region || "new-york",
+        mt5Server: serverName || input.server,
+        kind,
+        status: "CONNECTED",
+        currency,
+        broker: info.broker ?? "Deriv MT5",
+        balance,
+        equity: info.equity ?? balance,
+        margin: info.margin ?? 0,
+        freeMargin: info.freeMargin ?? 0,
+        credentialCipher: tokenEnc.cipher,
+        credentialIv: tokenEnc.iv,
+        credentialTag: tokenEnc.tag,
+        mt5PasswordCipher: passEnc.cipher,
+        mt5PasswordIv: passEnc.iv,
+        mt5PasswordTag: passEnc.tag,
+        lastSyncAt: new Date(),
+      },
+      update: {
+        bridgeAccountId,
+        bridgeRegion: input.region || "new-york",
+        mt5Server: serverName || input.server,
+        kind,
+        status: "CONNECTED",
+        currency,
+        balance,
+        equity: info.equity ?? balance,
+        margin: info.margin ?? 0,
+        freeMargin: info.freeMargin ?? 0,
+        credentialCipher: tokenEnc.cipher,
+        credentialIv: tokenEnc.iv,
+        credentialTag: tokenEnc.tag,
+        mt5PasswordCipher: passEnc.cipher,
+        mt5PasswordIv: passEnc.iv,
+        mt5PasswordTag: passEnc.tag,
+        lastSyncAt: new Date(),
+      },
+    });
+    await audit({ userId, category: "ACCOUNT", action: "mt5_bridge_connected", detail: { login: input.login, server: serverName, kind } });
+    await notify(userId, "SYSTEM", "MT5 account connected", `${input.login} on ${serverName} is connected through the MetaApi bridge.`);
+    return { ok: true, account: { login: row.login, kind, server: row.mt5Server, currency, balance } };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "MT5 bridge connection failed";
+    await audit({ userId, category: "ACCOUNT", action: "mt5_bridge_connect_failed", detail: { message } });
+    return { ok: false, error: message };
+  }
+}
+
 export async function syncAccount(userId: string, accountId: string) {
   const account = await prisma.tradingAccount.findFirst({ where: { id: accountId, userId } });
   if (!account) throw new Error("Trading account not found");
@@ -109,8 +179,24 @@ export async function syncAccount(userId: string, accountId: string) {
       iv: account.credentialIv,
       tag: account.credentialTag,
     });
+    if (account.provider === "metaapi_mt5") {
+      if (!account.bridgeAccountId || !account.bridgeRegion) throw new Error("Bridge account details missing");
+      const info = await getBridgeAccountInfo(token, account.bridgeAccountId, account.bridgeRegion);
+      return prisma.tradingAccount.update({
+        where: { id: account.id },
+        data: {
+          status: "CONNECTED",
+          balance: info.balance ?? account.balance,
+          equity: info.equity ?? info.balance ?? account.equity,
+          margin: info.margin ?? account.margin,
+          freeMargin: info.freeMargin ?? account.freeMargin,
+          currency: info.currency ?? account.currency,
+          lastSyncAt: new Date(),
+        },
+      });
+    }
     if (!account.otpAccountId) {
-      throw new Error("This account was connected with the legacy method. Disconnect and reconnect it with your Deriv account ID and API token.");
+      throw new Error("This account was connected with the legacy method. Disconnect and reconnect it.");
     }
     let balance = account.balance;
     let equity = account.equity;

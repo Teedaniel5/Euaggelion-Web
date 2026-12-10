@@ -5,9 +5,16 @@ import { Badge } from "@/components/StatCard";
 import { api, post } from "@/lib/client";
 import { money, when } from "@/lib/format";
 
+const REGIONS = ["new-york", "london", "vint-hill", "singapore", "sydney"];
+
 export default function AccountsPage() {
   const [data, setData] = useState<any>(null);
   const [token, setToken] = useState("");
+  const [metaApiToken, setMetaApiToken] = useState("");
+  const [mt5Login, setMt5Login] = useState("");
+  const [mt5Password, setMt5Password] = useState("");
+  const [mt5Server, setMt5Server] = useState("");
+  const [region, setRegion] = useState("new-york");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -19,18 +26,44 @@ export default function AccountsPage() {
 
   useEffect(() => { load(); }, []);
 
-  async function connect(e: React.FormEvent) {
+  async function connectDeriv(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     setMessage(null);
     try {
-      const res = await post("/api/accounts", { apiToken: token });
-      setMessage(`Connection verified. ${res.accounts.length} MT5 account(s) connected: ${res.accounts.map((a: any) => `${a.login} (${a.kind})`).join(", ")}.`);
+      const res = await post("/api/accounts", { mode: "deriv", apiToken: token });
+      setMessage(`Connection verified. ${res.accounts.length} Deriv account(s) connected: ${res.accounts.map((a: any) => `${a.login} (${a.kind})`).join(", ")}.`);
       setToken("");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Connection failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function connectMt5(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await post("/api/accounts", {
+        mode: "mt5",
+        metaApiToken,
+        mt5Login,
+        mt5Password,
+        mt5Server,
+        region,
+      });
+      const a = res.account;
+      setMessage(`MT5 account connected and verified live: ${a.login} on ${a.server ?? mt5Server} (${a.kind}). Live order routing is now available for this account.`);
+      setMetaApiToken("");
+      setMt5Password("");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "MT5 connection failed");
     } finally {
       setBusy(false);
     }
@@ -56,21 +89,85 @@ export default function AccountsPage() {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="font-display text-2xl font-bold text-white">Deriv MT5 Accounts</h1>
+        <h1 className="font-display text-2xl font-bold text-white">Trading Accounts</h1>
         <p className="mt-1 text-sm text-slate-400">
-          Connections are verified live against the Deriv API before any account is stored. API tokens are encrypted at
-          rest with AES-256-GCM and are never exposed to the browser after submission.
+          Connections are verified live against the provider before any account is stored. Tokens and MT5 passwords are
+          encrypted at rest with AES-256-GCM and are never exposed to the browser after submission.
         </p>
       </div>
 
       <section className="card p-6">
-        <h2 className="font-display text-lg font-semibold text-white">Connect a Deriv account</h2>
+        <h2 className="font-display text-lg font-semibold text-white">Connect MT5 for live trading</h2>
+        <p className="mt-2 text-sm text-slate-400">
+          Deriv&apos;s API can read your MT5 account data, but placing MT5 orders requires a server-side bridge. Euaggelion
+          provisions one automatically through MetaApi using your MT5 login details — the same details you use when you
+          log in to MT5 from Deriv.
+        </p>
+        <ol className="mt-3 space-y-1 text-sm text-slate-400">
+          <li>1. Create a free account at <span className="text-slate-200">app.metaapi.cloud</span> and copy your auth token.</li>
+          <li>2. In your MT5 terminal (or the Deriv dashboard) find your <span className="text-slate-200">MT5 login number</span> and <span className="text-slate-200">server name</span> (e.g. <span className="font-mono text-slate-300">Deriv-Demo</span> or <span className="font-mono text-slate-300">DerivSVG-Real</span>).</li>
+          <li>3. Use your MT5 <span className="text-slate-200">trading password</span> (master password) — never the investor (read-only) password.</li>
+          <li>4. Pick the MetaApi region closest to you. The account is deployed and verified with a live balance check before it is stored.</li>
+        </ol>
+        <form onSubmit={connectMt5} className="mt-5 grid gap-3 md:grid-cols-2">
+          <input
+            type="password"
+            className="input md:col-span-2"
+            placeholder="MetaApi auth token"
+            value={metaApiToken}
+            onChange={(e) => setMetaApiToken(e.target.value)}
+            required
+            minLength={8}
+            autoComplete="off"
+          />
+          <input
+            className="input"
+            placeholder="MT5 login (e.g. 30281234)"
+            value={mt5Login}
+            onChange={(e) => setMt5Login(e.target.value)}
+            required
+            autoComplete="off"
+          />
+          <input
+            type="password"
+            className="input"
+            placeholder="MT5 trading (master) password"
+            value={mt5Password}
+            onChange={(e) => setMt5Password(e.target.value)}
+            required
+            autoComplete="new-password"
+          />
+          <input
+            className="input"
+            placeholder="MT5 server (e.g. Deriv-Demo)"
+            value={mt5Server}
+            onChange={(e) => setMt5Server(e.target.value)}
+            required
+            autoComplete="off"
+          />
+          <select className="input" value={region} onChange={(e) => setRegion(e.target.value)}>
+            {REGIONS.map((r) => (
+              <option key={r} value={r} className="bg-slate-900">{r}</option>
+            ))}
+          </select>
+          <button className="btn-primary md:col-span-2" disabled={busy}>
+            {busy ? "Deploying bridge and verifying…" : "Connect MT5 account"}
+          </button>
+        </form>
+        <div className="mt-4 text-xs text-slate-500">
+          Deployment usually takes 10–40 seconds. If the login, password or server name is wrong, MetaApi&apos;s actual
+          error is shown — no connection is ever simulated.
+        </div>
+      </section>
+
+      <section className="card p-6">
+        <h2 className="font-display text-lg font-semibold text-white">Connect a Deriv account (data &amp; market sync)</h2>
         <ol className="mt-3 space-y-1 text-sm text-slate-400">
           <li>1. Log in to Deriv and open <span className="text-slate-200">Settings → API token</span> (api.deriv.com).</li>
           <li>2. Create a token with <span className="text-slate-200">Read</span> and <span className="text-slate-200">Trade</span> scopes.</li>
           <li>3. Paste only the token below — your Deriv accounts are <span className="text-slate-200">discovered automatically</span> and verified via the Deriv REST API before anything is stored.</li>
         </ol>
-        <form onSubmit={connect} className="mt-5 flex flex-wrap gap-3">
+        <form onSubmit={connectDeriv} className="mt-5 flex flex-wrap gap-3">
           <input
             type="password"
             className="input flex-1 min-w-[280px]"
@@ -85,10 +182,6 @@ export default function AccountsPage() {
         </form>
         {message && <div className="mt-4 rounded-xl bg-profit/10 px-4 py-3 text-sm text-profit ring-1 ring-profit/30">{message}</div>}
         {error && <div className="mt-4 rounded-xl bg-loss/10 px-4 py-3 text-sm text-loss ring-1 ring-loss/30">{error}</div>}
-        <div className="mt-4 text-xs text-slate-500">
-          No connection is simulated. If the token is invalid or the Deriv API is unreachable, you will see the provider&apos;s
-          actual error.
-        </div>
       </section>
 
       <section>
@@ -110,7 +203,10 @@ export default function AccountsPage() {
                       <span className="font-mono text-white">{a.login}</span>
                       <Badge kind={a.kind === "DEMO" ? "info" : "bad"}>{a.kind}</Badge>
                     </div>
-                    <div className="mt-1 text-xs text-slate-500">{a.broker ?? "Deriv"} {a.server ? `· ${a.server}` : ""} · {a.provider}</div>
+                    <div className="mt-1 text-xs text-slate-500">
+                      {a.broker ?? "Deriv"} {a.mt5Server ? `· ${a.mt5Server}` : a.server ? `· ${a.server}` : ""} ·{" "}
+                      {a.provider === "metaapi_mt5" ? "MetaApi MT5 bridge" : a.provider}
+                    </div>
                   </div>
                   <Badge kind={a.status === "CONNECTED" ? "ok" : a.status === "FAILED" ? "bad" : "warn"}>{a.status.replace("_", " ")}</Badge>
                 </div>
@@ -131,11 +227,11 @@ export default function AccountsPage() {
       </section>
 
       <section className="card p-6">
-        <h2 className="font-display text-lg font-semibold text-white">Order execution bridge</h2>
+        <h2 className="font-display text-lg font-semibold text-white">Order execution</h2>
         <p className="mt-2 text-sm text-slate-400">
           {bridge === "metaapi"
-            ? "The MetaApi MT5 bridge is configured - proposed trades can be routed to your broker after passing risk checks."
-            : "No MT5 execution bridge is configured on this deployment. Account data and market analysis work fully; order routing requires configuring a bridge (e.g. MetaApi) via server environment variables. Until then, approved proposals are recorded but never sent to any broker."}
+            ? "A deployment-wide MetaApi bridge is configured. Trades on accounts connected via MT5 login details route through their own bridge deployment; everything passes risk checks first."
+            : "Order routing uses per-account MT5 bridges. Connect your MT5 login details above to enable live order execution for that account. Until then, account data and market analysis work fully, and approved proposals are recorded but never sent to any broker."}
         </p>
       </section>
     </div>

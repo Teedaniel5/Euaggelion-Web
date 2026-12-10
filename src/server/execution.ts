@@ -1,5 +1,8 @@
+import { prisma } from "./db";
+import { decryptSecret } from "./crypto";
 import { env } from "./env";
 import { audit } from "./audit";
+import { bridgeTrade } from "./mt5Bridge";
 
 export type ExecutionRequest = {
   userId: string;
@@ -27,23 +30,82 @@ export type CloseResult = {
   provider: string;
 };
 
+type BridgeRoute = {
+  token: string;
+  bridgeAccountId: string;
+  region: string;
+  provider: string;
+};
+
+function envFallbackConfigured() {
+  return (
+    env.mt5BridgeProvider === "metaapi" &&
+    Boolean(env.metaapiToken) &&
+    Boolean(env.metaapiAccountId)
+  );
+}
+
 export function executionBridgeConfigured() {
-  return env.mt5BridgeProvider === "metaapi" && Boolean(env.metaapiToken);
+  return envFallbackConfigured();
 }
 
 export function executionBridgeLabel() {
-  if (executionBridgeConfigured()) return "MetaApi MT5 bridge";
-  return "Not configured - order execution unavailable";
+  if (envFallbackConfigured()) return "MetaApi MT5 bridge (deployment account)";
+  return "Per-account MetaApi bridge - connect your MT5 login details on the Accounts page";
 }
 
-/**
- * Executes an order through the configured MT5 execution bridge.
- *
- * The Deriv API exposes MT5 account information but does not accept MT5 order
- * placement, so live execution requires a bridge (MetaApi) configured via
- * environment variables. When no bridge is configured this returns a
- * deterministic "not configured" outcome - it never fakes a fill.
- */
+async function resolveRoute(
+  userId: string,
+  accountId: string | null | undefined
+): Promise<{ route?: BridgeRoute; provider: string; message?: string }> {
+  let providerHint = "none";
+  if (accountId) {
+    const account = await prisma.tradingAccount.findFirst({
+      where: { id: accountId, userId },
+    });
+    providerHint = account?.provider ?? providerHint;
+    if (account?.provider === "metaapi_mt5") {
+      if (!account.bridgeAccountId || !account.bridgeRegion) {
+        return {
+          provider: "metaapi_mt5",
+          message:
+            "This MT5 account is missing its bridge deployment details. Disconnect and reconnect it on the Accounts page.",
+        };
+      }
+      const token = decryptSecret({
+        cipher: account.credentialCipher,
+        iv: account.credentialIv,
+        tag: account.credentialTag,
+      });
+      return {
+        route: {
+          token,
+          bridgeAccountId: account.bridgeAccountId,
+          region: account.bridgeRegion,
+          provider: "metaapi_mt5",
+        },
+        provider: "metaapi_mt5",
+      };
+    }
+  }
+  if (envFallbackConfigured()) {
+    return {
+      route: {
+        token: env.metaapiToken,
+        bridgeAccountId: env.metaapiAccountId,
+        region: "new-york",
+        provider: "metaapi",
+      },
+      provider: "metaapi",
+    };
+  }
+  return {
+    provider: providerHint,
+    message:
+      "Order execution is not connected for this account. Connect your MT5 login details (login, password, server, MetaApi region) on the Accounts page to route live orders. This trade was NOT sent to any broker.",
+  };
+}
+
 export async function executeOrder(req: ExecutionRequest): Promise<ExecutionResult> {
   await audit({
     userId: req.userId,
@@ -52,104 +114,98 @@ export async function executeOrder(req: ExecutionRequest): Promise<ExecutionResu
     detail: { ...req },
   });
 
-  if (!executionBridgeConfigured()) {
-    const message =
-      "MT5 order execution is not configured on this deployment. Connect an execution bridge (e.g. MetaApi) via environment variables to enable live order routing. This trade was NOT sent to any broker.";
+  const { route, provider, message } = await resolveRoute(req.userId, req.accountId);
+  if (!route) {
     await audit({
       userId: req.userId,
       category: "BROKER_RESPONSE",
       action: "execution_unavailable",
-      detail: { proposalId: req.proposalId, instrument: req.instrument },
+      detail: { proposalId: req.proposalId, instrument: req.instrument, provider },
     });
-    return { executed: false, provider: "none", message };
+    return { executed: false, provider, message: message ?? "Execution unavailable." };
   }
 
   try {
-    const base = "https://api.metaapi.cloud";
-    const res = await fetch(
-      `${base}/clients/api/v2/accounts/${env.metaapiAccountId}/trade`,
-      {
-        method: "POST",
-        headers: {
-          "auth-token": env.metaapiToken,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          action: req.direction,
-          symbol: req.instrument,
-          volume: req.lotSize,
-          stopLoss: req.stopLoss ?? undefined,
-          takeProfit: req.takeProfit ?? undefined,
-        }),
-      }
-    );
-    const body = await res.json().catch(() => ({}));
+    const res = await bridgeTrade(route.token, route.bridgeAccountId, route.region, {
+      actionType: `ORDER_TYPE_${req.direction}`,
+      symbol: req.instrument,
+      volume: req.lotSize,
+      stopLoss: req.stopLoss ?? undefined,
+      takeProfit: req.takeProfit ?? undefined,
+    });
     await audit({
       userId: req.userId,
       category: "BROKER_RESPONSE",
       action: "execute_order_response",
-      detail: { status: res.status, body, proposalId: req.proposalId },
+      detail: { ok: res.ok, ticket: res.ticket, description: res.description, proposalId: req.proposalId },
     });
     if (!res.ok) {
       return {
         executed: false,
-        provider: "metaapi",
-        message: `Broker rejected the order (HTTP ${res.status}).`,
-        brokerNote: JSON.stringify(body).slice(0, 500),
+        provider: route.provider,
+        message: `Broker rejected the order (${res.description}).`,
+        brokerNote: res.description,
       };
     }
     return {
       executed: true,
-      ticket: String(body.positionId ?? body.orderId ?? ""),
-      filledPrice: body.price ? Number(body.price) : undefined,
-      provider: "metaapi",
-      message: "Order accepted by the execution bridge.",
+      ticket: res.ticket,
+      filledPrice: res.price,
+      provider: route.provider,
+      message: `Order executed and confirmed by the broker (${res.description}).`,
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Execution bridge request failed";
+    const errMessage = error instanceof Error ? error.message : "Execution bridge request failed";
     await audit({
       userId: req.userId,
       category: "BROKER_RESPONSE",
       action: "execute_order_error",
-      detail: { message, proposalId: req.proposalId },
+      detail: { message: errMessage, proposalId: req.proposalId },
     });
-    return { executed: false, provider: "metaapi", message: `Execution bridge error: ${message}` };
+    return { executed: false, provider: route.provider, message: `Execution bridge error: ${errMessage}` };
   }
 }
 
 export async function closePosition(
   userId: string,
-  ticket: string
+  ticket: string,
+  accountId?: string | null
 ): Promise<CloseResult> {
   await audit({
     userId,
     category: "EXECUTION_REQUEST",
     action: "close_position",
-    detail: { ticket },
+    detail: { ticket, accountId: accountId ?? null },
   });
-  if (!executionBridgeConfigured()) {
+
+  const { route, provider, message } = await resolveRoute(userId, accountId);
+  if (!route) {
     return {
       closed: false,
-      provider: "none",
+      provider,
       message:
-        "MT5 execution bridge is not configured, so platform-side close commands cannot be routed to the broker. Close this position from your MT5 terminal, or configure a bridge to enable it here.",
+        message ??
+        "MT5 execution is not connected, so platform-side close commands cannot be routed to the broker. Close this position from your MT5 terminal.",
     };
   }
+
   try {
-    const base = "https://api.metaapi.cloud";
-    const res = await fetch(
-      `${base}/clients/api/v2/accounts/${env.metaapiAccountId}/positions/${ticket}/close`,
-      {
-        method: "POST",
-        headers: { "auth-token": env.metaapiToken },
-      }
-    );
+    const res = await bridgeTrade(route.token, route.bridgeAccountId, route.region, {
+      actionType: "POSITION_CLOSE",
+      positionId: ticket,
+    });
+    await audit({
+      userId,
+      category: "BROKER_RESPONSE",
+      action: "close_position_response",
+      detail: { ok: res.ok, ticket, description: res.description },
+    });
     if (!res.ok) {
-      return { closed: false, provider: "metaapi", message: `Broker rejected the close (HTTP ${res.status}).` };
+      return { closed: false, provider: route.provider, message: `Broker rejected the close (${res.description}).` };
     }
-    return { closed: true, provider: "metaapi", message: "Position close submitted to the broker." };
+    return { closed: true, provider: route.provider, message: `Position close confirmed by the broker (${res.description}).` };
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Execution bridge request failed";
-    return { closed: false, provider: "metaapi", message: `Execution bridge error: ${message}` };
+    const errMessage = error instanceof Error ? error.message : "Execution bridge request failed";
+    return { closed: false, provider: route.provider, message: `Execution bridge error: ${errMessage}` };
   }
 }

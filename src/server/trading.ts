@@ -1,6 +1,6 @@
 import { prisma } from "./db";
 import { evaluateRisk, ensureRiskSettings, positionSizeFromRisk } from "./risk";
-import { executeOrder, closePosition, executionBridgeConfigured } from "./execution";
+import { executeOrder, closePosition } from "./execution";
 import { notify } from "./notify";
 import { audit } from "./audit";
 import { getPrimaryAccount } from "./accounts";
@@ -198,10 +198,8 @@ export async function closeAiTrades(userId: string, tradeIds?: string[]) {
   const trades = await prisma.trade.findMany({ where });
   const results: { tradeId: string; closed: boolean; message: string }[] = [];
   for (const t of trades) {
-    if (!t.brokerTicket || !executionBridgeConfigured()) {
-      const message = !executionBridgeConfigured()
-        ? "Execution bridge not configured - cannot route close to broker."
-        : "Trade has no broker ticket.";
+    if (!t.brokerTicket) {
+      const message = "Trade has no broker ticket.";
       await prisma.trade.update({
         where: { id: t.id },
         data: { status: "CLOSED", closedAt: new Date(), closedPnl: t.floatingPnl, executionNote: message },
@@ -209,7 +207,7 @@ export async function closeAiTrades(userId: string, tradeIds?: string[]) {
       results.push({ tradeId: t.id, closed: false, message });
       continue;
     }
-    const res = await closePosition(userId, t.brokerTicket);
+    const res = await closePosition(userId, t.brokerTicket, t.accountId ?? undefined);
     await prisma.trade.update({
       where: { id: t.id },
       data: {
