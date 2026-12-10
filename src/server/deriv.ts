@@ -156,15 +156,21 @@ export type Mt5AccountSummary = {
 
 export type DerivApiError = { status: number; code: string; message: string };
 
-async function derivRestOtp(token: string, accountId: string): Promise<string> {
-  const res = await fetch(`${env.derivApiBase}/trading/v1/options/accounts/${encodeURIComponent(accountId)}/otp`, {
-    method: "POST",
+export type DerivAccountInfo = {
+  account_id: string;
+  balance?: number;
+  currency?: string;
+  account_type?: string;
+  status?: string;
+};
+
+async function derivRest<T>(token: string, path: string): Promise<T> {
+  const res = await fetch(`${env.derivApiBase}${path}`, {
     headers: {
       Authorization: `Bearer ${token}`,
       "Deriv-App-ID": env.derivAppId,
       "Content-Type": "application/json",
     },
-    body: "{}",
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -174,6 +180,25 @@ async function derivRestOtp(token: string, accountId: string): Promise<string> {
       err?.message ?? `Deriv REST API returned HTTP ${res.status}`
     );
   }
+  return body as T;
+}
+
+export async function listDerivAccounts(token: string): Promise<DerivAccountInfo[]> {
+  const body = await derivRest<any>(token, "/trading/v1/options/accounts");
+  const list = Array.isArray(body) ? body : body.data ?? body.accounts ?? [];
+  return list
+    .filter((a: any) => a && typeof a.account_id === "string")
+    .map((a: any) => ({
+      account_id: a.account_id as string,
+      balance: typeof a.balance === "number" ? a.balance : undefined,
+      currency: typeof a.currency === "string" ? a.currency : undefined,
+      account_type: typeof a.account_type === "string" ? a.account_type : undefined,
+      status: typeof a.status === "string" ? a.status : undefined,
+    }));
+}
+
+async function derivRestOtp(token: string, accountId: string): Promise<string> {
+  const body = await derivRest<any>(token, `/trading/v1/options/accounts/${encodeURIComponent(accountId)}/otp`);
   const url = (body as any).data?.url;
   if (typeof url !== "string" || !url.startsWith("wss://")) {
     throw new DerivError("UnexpectedResponse", "Deriv OTP response did not contain a WebSocket URL");
@@ -189,6 +214,19 @@ async function withAccountSocket<T>(token: string, accountId: string, fn: (socke
   } finally {
     await socket.close();
   }
+}
+
+export async function getAccountBalance(token: string, accountId: string) {
+  return withAccountSocket(token, accountId, async (socket) => {
+    const res = await socket.send({ balance: 1, subscribe: 0 });
+    if (res.error) throw new DerivError(res.error.code, res.error.message);
+    const balance = (res.balance ?? {}) as Record<string, any>;
+    return {
+      balance: typeof balance.balance === "number" ? balance.balance : undefined,
+      currency: balance.currency as string | undefined,
+      isVirtual: Boolean(balance.is_virtual),
+    };
+  });
 }
 
 export async function verifyDerivToken(token: string, accountId: string) {

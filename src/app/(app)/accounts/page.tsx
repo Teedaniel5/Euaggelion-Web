@@ -8,7 +8,6 @@ import { money, when } from "@/lib/format";
 export default function AccountsPage() {
   const [data, setData] = useState<any>(null);
   const [token, setToken] = useState("");
-  const [accountId, setAccountId] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +25,7 @@ export default function AccountsPage() {
     setError(null);
     setMessage(null);
     try {
-      const res = await post("/api/accounts", { apiToken: token, accountId: accountId.trim() });
+      const res = await post("/api/accounts", { apiToken: token });
       setMessage(`Connection verified. ${res.accounts.length} MT5 account(s) connected: ${res.accounts.map((a: any) => `${a.login} (${a.kind})`).join(", ")}.`);
       setToken("");
       await load();
@@ -67,21 +66,11 @@ export default function AccountsPage() {
       <section className="card p-6">
         <h2 className="font-display text-lg font-semibold text-white">Connect a Deriv account</h2>
         <ol className="mt-3 space-y-1 text-sm text-slate-400">
-          <li>1. Log in to Deriv and open <span className="text-slate-200">Settings → API token</span>.</li>
-          <li>2. Create a token with <span className="text-slate-200">Read</span> and <span className="text-slate-200">Trading information</span> scopes (add <span className="text-slate-200">Trading</span> only if you intend live routing).</li>
-          <li>3. Copy your <span className="text-slate-200">Deriv account ID</span> (shown on the Deriv dashboard, e.g. <span className="font-mono">CR12345</span> or an MT5 login).</li>
-          <li>4. Paste the account ID and token below. The backend verifies them via the Deriv REST OTP flow (<span className="font-mono text-xs">/accounts/&#123;id&#125;/otp</span>) before storing anything.</li>
+          <li>1. Log in to Deriv and open <span className="text-slate-200">Settings → API token</span> (api.deriv.com).</li>
+          <li>2. Create a token with <span className="text-slate-200">Read</span> and <span className="text-slate-200">Trade</span> scopes.</li>
+          <li>3. Paste only the token below — your Deriv accounts are <span className="text-slate-200">discovered automatically</span> and verified via the Deriv REST API before anything is stored.</li>
         </ol>
         <form onSubmit={connect} className="mt-5 flex flex-wrap gap-3">
-          <input
-            className="input w-[220px]"
-            placeholder="Deriv account ID"
-            value={accountId}
-            onChange={(e) => setAccountId(e.target.value)}
-            required
-            minLength={4}
-            autoComplete="off"
-          />
           <input
             type="password"
             className="input flex-1 min-w-[280px]"

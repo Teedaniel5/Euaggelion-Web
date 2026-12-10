@@ -1,7 +1,7 @@
 import { prisma } from "./db";
 import { decryptSecret, encryptSecret } from "./crypto";
 import {
-  verifyDerivToken, listMt5Logins, getMt5Summary, DerivError, type Mt5AccountSummary,
+  listDerivAccounts, verifyDerivToken, getAccountBalance, getMt5Summary, DerivError,
 } from "./deriv";
 import { notify } from "./notify";
 import { audit } from "./audit";
@@ -14,38 +14,42 @@ export type ConnectResult = {
 
 export async function connectDerivAccount(
   userId: string,
-  apiToken: string,
-  accountId: string
+  apiToken: string
 ): Promise<ConnectResult> {
   try {
-    const auth = await verifyDerivToken(apiToken, accountId);
-    if (!auth.loginid) {
-      return { ok: false, error: "Deriv did not return an account identity for this token." };
-    }
-    let logins: Awaited<ReturnType<typeof listMt5Logins>> = [];
-    try {
-      logins = await listMt5Logins(apiToken, accountId);
-    } catch {
-      logins = [];
+    const derivAccounts = await listDerivAccounts(apiToken);
+    if (derivAccounts.length === 0) {
+      return { ok: false, error: "Deriv returned no Options trading accounts for this token. Create an account at app.deriv.com first." };
     }
     const enc = encryptSecret(apiToken);
-
     const accounts: ConnectResult["accounts"] = [];
-    if (logins.length === 0) {
-      const kind = auth.isVirtual ? "DEMO" : "REAL";
+    let lastError: string | null = null;
+
+    for (const da of derivAccounts.slice(0, 5)) {
+      const kind: "DEMO" | "REAL" = da.account_type === "real" ? "REAL" : "DEMO";
+      let balance = da.balance ?? 0;
+      let currency = da.currency ?? "USD";
+      try {
+        await verifyDerivToken(apiToken, da.account_id);
+        const live = await getAccountBalance(apiToken, da.account_id);
+        balance = live.balance ?? balance;
+        currency = live.currency ?? currency;
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : "Verification failed";
+      }
       await prisma.tradingAccount.upsert({
-        where: { userId_provider_login: { userId, provider: "deriv_mt5", login: auth.loginid } },
+        where: { userId_provider_login: { userId, provider: "deriv_mt5", login: da.account_id } },
         create: {
           userId,
           provider: "deriv_mt5",
-          login: auth.loginid,
-          otpAccountId: accountId,
+          login: da.account_id,
+          otpAccountId: da.account_id,
           kind,
           status: "CONNECTED",
-          currency: auth.currency ?? "USD",
+          currency,
           broker: "Deriv",
-          balance: auth.balance ?? 0,
-          equity: auth.balance ?? 0,
+          balance,
+          equity: balance,
           credentialCipher: enc.cipher,
           credentialIv: enc.iv,
           credentialTag: enc.tag,
@@ -53,75 +57,35 @@ export async function connectDerivAccount(
         },
         update: {
           status: "CONNECTED",
-          otpAccountId: accountId,
+          otpAccountId: da.account_id,
+          kind,
+          currency,
+          balance,
+          equity: balance,
           credentialCipher: enc.cipher,
           credentialIv: enc.iv,
           credentialTag: enc.tag,
           lastSyncAt: new Date(),
-          balance: auth.balance ?? 0,
-          equity: auth.balance ?? 0,
         },
       });
-      accounts.push({ login: auth.loginid, kind, server: null, currency: auth.currency ?? "USD", broker: "Deriv", balance: auth.balance ?? 0 });
-    } else {
-      for (const m of logins) {
-        const kind: "DEMO" | "REAL" = m.is_virtual === 1 ? "DEMO" : "REAL";
-        await prisma.tradingAccount.upsert({
-          where: { userId_provider_login: { userId, provider: "deriv_mt5", login: String(m.login) } },
-          create: {
-            userId,
-            provider: "deriv_mt5",
-            login: String(m.login),
-            kind,
-            status: "CONNECTED",
-            server: m.server ?? null,
-            broker: m.company ?? "Deriv",
-            currency: m.currency ?? "USD",
-            balance: m.balance ?? 0,
-            equity: m.equity ?? m.balance ?? 0,
-            margin: m.margin ?? 0,
-            freeMargin: m.free_margin ?? 0,
-            credentialCipher: enc.cipher,
-            credentialIv: enc.iv,
-            credentialTag: enc.tag,
-            lastSyncAt: new Date(),
-          },
-          update: {
-            status: "CONNECTED",
-            server: m.server ?? null,
-            broker: m.company ?? "Deriv",
-            balance: m.balance ?? 0,
-            equity: m.equity ?? m.balance ?? 0,
-            margin: m.margin ?? 0,
-            freeMargin: m.free_margin ?? 0,
-            credentialCipher: enc.cipher,
-            credentialIv: enc.iv,
-            credentialTag: enc.tag,
-            lastSyncAt: new Date(),
-          },
-        });
-        accounts.push({
-          login: String(m.login),
-          kind,
-          server: m.server ?? null,
-          currency: m.currency ?? "USD",
-          broker: m.company ?? "Deriv",
-          balance: m.balance ?? 0,
-        });
-      }
+      accounts.push({ login: da.account_id, kind, server: null, currency, broker: "Deriv", balance });
+    }
+
+    if (accounts.length === 0 && lastError) {
+      return { ok: false, error: `Deriv API rejected the connection: ${lastError}` };
     }
 
     await audit({
       userId,
       category: "ACCOUNT",
-      action: "deriv_mt5_connected",
+      action: "deriv_account_connected",
       detail: { accounts: accounts.map((a) => ({ login: a.login, kind: a.kind })) },
     });
     await notify(
       userId,
       "SYSTEM",
-      "Deriv MT5 account connected",
-      `${accounts.length} MT5 account(s) verified and connected.`
+      "Deriv account connected",
+      `${accounts.length} Deriv account(s) verified and connected.`
     );
     return { ok: true, accounts };
   } catch (error) {
@@ -131,7 +95,7 @@ export async function connectDerivAccount(
         : error instanceof Error
           ? error.message
           : "Unknown connection error";
-    await audit({ userId, category: "ACCOUNT", action: "deriv_mt5_connect_failed", detail: { message } });
+    await audit({ userId, category: "ACCOUNT", action: "deriv_account_connect_failed", detail: { message } });
     return { ok: false, error: message };
   }
 }
@@ -148,16 +112,33 @@ export async function syncAccount(userId: string, accountId: string) {
     if (!account.otpAccountId) {
       throw new Error("This account was connected with the legacy method. Disconnect and reconnect it with your Deriv account ID and API token.");
     }
-    const summary = await getMt5Summary(token, account.login, account.otpAccountId);
+    let balance = account.balance;
+    let equity = account.equity;
+    let currency = account.currency;
+    let margin = account.margin;
+    let freeMargin = account.freeMargin;
+    try {
+      const summary = await getMt5Summary(token, account.login, account.otpAccountId);
+      balance = summary.balance ?? balance;
+      equity = summary.equity ?? summary.balance ?? equity;
+      margin = summary.margin ?? margin;
+      freeMargin = summary.free_margin ?? freeMargin;
+      currency = summary.currency ?? currency;
+    } catch {
+      const live = await getAccountBalance(token, account.otpAccountId);
+      balance = live.balance ?? balance;
+      equity = live.balance ?? equity;
+      currency = live.currency ?? currency;
+    }
     const updated = await prisma.tradingAccount.update({
       where: { id: account.id },
       data: {
         status: "CONNECTED",
-        balance: summary.balance ?? account.balance,
-        equity: summary.equity ?? summary.balance ?? account.equity,
-        margin: summary.margin ?? account.margin,
-        freeMargin: summary.free_margin ?? account.freeMargin,
-        currency: summary.currency ?? account.currency,
+        balance,
+        equity,
+        margin,
+        freeMargin,
+        currency,
         lastSyncAt: new Date(),
       },
     });

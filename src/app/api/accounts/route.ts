@@ -21,13 +21,13 @@ export async function GET() {
   });
 }
 
-const connectSchema = z.object({ apiToken: z.string().min(8).max(300), accountId: z.string().min(4).max(40) });
+const connectSchema = z.object({ apiToken: z.string().min(8).max(300), accountId: z.string().optional() });
 
 export async function POST(req: Request) {
   return handle(async () => {
     const user = await requireUser();
-    const { apiToken, accountId } = connectSchema.parse(await req.json());
-    const result = await connectDerivAccount(user.id, apiToken, accountId.trim());
+    const { apiToken } = connectSchema.parse(await req.json());
+    const result = await connectDerivAccount(user.id, apiToken);
     if (!result.ok) return ok({ error: result.error }, { status: 400 });
     return ok(result);
   });
