@@ -39,7 +39,7 @@ No simulated connections, no invented prices, no fake fills:
 | Integration | Env vars | Without configuration |
 |---|---|---|
 | Deriv API (real WebSocket to `ws.derivws.com`) | `DERIV_APP_ID`, `DERIV_API_ENDPOINT` | Account connection and market data fail honestly with connection-required status |
-| Conversational AI | `MISTRAL_API_KEY`, `MISTRAL_MODEL` | Falls back to a deterministic command parser (clearly disclosed in-chat) |
+| Conversational AI | `GEMINI_API_KEY` **or** `MISTRAL_API_KEY` (+ optional `AI_PROVIDER`, `AI_MODEL`) | Falls back to a deterministic command parser (clearly disclosed in-chat) |
 | MT5 order routing | `MT5_BRIDGE_PROVIDER=metaapi`, `METAAPI_TOKEN`, `METAAPI_ACCOUNT_ID` | Proposals/approvals work end-to-end; execution returns an explicit *bridge not configured* result — never a fake fill |
 | Payments | provider to be added in `src/app/api/subscription` | Paid tier changes are blocked with HTTP 402; nothing pretends to be purchased |
 | Email (password reset) | SMTP provider to be added | Reset tokens are created and shown in the API response path only; the UI states delivery is not configured |
@@ -55,7 +55,7 @@ createdb euaggelion
 # 2. Configure
 cp .env.example .env
 #    set DATABASE_URL, AUTH_SECRET, ENCRYPTION_KEY (openssl rand -hex 32)
-#    optionally: DERIV_APP_ID, MISTRAL_API_KEY, METAAPI_TOKEN, ADMIN_EMAILS
+#    optionally: DERIV_APP_ID, GEMINI_API_KEY (or MISTRAL_API_KEY), METAAPI_TOKEN, ADMIN_EMAILS
 
 # 3. Install, schema, run
 npm install

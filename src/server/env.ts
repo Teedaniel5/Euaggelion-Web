@@ -5,6 +5,9 @@ export const env = {
   derivEndpoint: process.env.DERIV_API_ENDPOINT || "wss://ws.derivws.com/websockets/v3",
   mistralApiKey: process.env.MISTRAL_API_KEY || "",
   mistralModel: process.env.MISTRAL_MODEL || "mistral-large-latest",
+  geminiApiKey: process.env.GEMINI_API_KEY || "",
+  aiProvider: (process.env.AI_PROVIDER || (process.env.GEMINI_API_KEY ? "google" : "mistral")) as "google" | "mistral",
+  aiModel: process.env.AI_MODEL || "",
   adminEmails: (process.env.ADMIN_EMAILS || "")
     .split(",")
     .map((e) => e.trim().toLowerCase())
@@ -17,8 +20,28 @@ export const env = {
 export const integrationStatus = () => ({
   database: Boolean(process.env.DATABASE_URL),
   derivApi: Boolean(env.derivAppId),
-  aiProvider: Boolean(env.mistralApiKey),
+  aiProvider: Boolean(aiConfig()),
   mt5ExecutionBridge:
     env.mt5BridgeProvider === "metaapi" && Boolean(env.metaapiToken) ? "metaapi" : "not_configured",
   payments: "not_configured",
 });
+
+export function aiConfig() {
+  if (env.aiProvider === "google" && env.geminiApiKey) {
+    return {
+      provider: "google" as const,
+      url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      key: env.geminiApiKey,
+      model: env.aiModel || "gemini-2.0-flash",
+    };
+  }
+  if (env.aiProvider !== "google" && env.mistralApiKey) {
+    return {
+      provider: "mistral" as const,
+      url: "https://api.mistral.ai/v1/chat/completions",
+      key: env.mistralApiKey,
+      model: env.aiModel || env.mistralModel,
+    };
+  }
+  return null;
+}

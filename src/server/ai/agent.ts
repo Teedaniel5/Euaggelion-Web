@@ -1,4 +1,4 @@
-import { env } from "../env";
+import { aiConfig } from "../env";
 import { prisma } from "../db";
 import { audit } from "../audit";
 import { STRATEGIES, STRATEGY_MAP } from "../strategies/definitions";
@@ -9,7 +9,7 @@ export type ChatMessage = { role: "system" | "user" | "assistant"; content: stri
 
 export type AgentReply = {
   content: string;
-  provider: "mistral" | "deterministic";
+  provider: "google" | "mistral" | "deterministic";
   toolCalls: { name: string; ok: boolean }[];
 };
 
@@ -80,7 +80,8 @@ async function contextHeader(ctx: ToolContext) {
 export async function runAgent(ctx: ToolContext, history: ChatMessage[]): Promise<AgentReply> {
   const toolCalls: { name: string; ok: boolean }[] = [];
 
-  if (!env.mistralApiKey) {
+  const ai = aiConfig();
+  if (!ai) {
     const last = history.filter((m) => m.role === "user").at(-1)?.content ?? "";
     const reply = await deterministicAgent(ctx, last);
     return { content: reply, provider: "deterministic", toolCalls };
@@ -93,11 +94,11 @@ export async function runAgent(ctx: ToolContext, history: ChatMessage[]): Promis
 
   let content = "";
   for (let i = 0; i < 6; i++) {
-    const res = await fetch("https://api.mistral.ai/v1/chat/completions", {
+    const res = await fetch(ai.url, {
       method: "POST",
-      headers: { Authorization: `Bearer ${env.mistralApiKey}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${ai.key}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: env.mistralModel,
+        model: ai.model,
         messages,
         tools: toolDefinitions(),
         tool_choice: "auto",
@@ -108,7 +109,7 @@ export async function runAgent(ctx: ToolContext, history: ChatMessage[]): Promis
       const text = await res.text().catch(() => "");
       content = `The AI provider returned an error (HTTP ${res.status}). No trading data was fabricated. ${text.slice(0, 200)}`;
       await audit({ userId: ctx.userId, category: "AI_COMMAND", action: "llm_error", detail: { status: res.status } });
-      return { content, provider: "mistral", toolCalls };
+      return { content, provider: ai.provider, toolCalls };
     }
     const body = await res.json();
     const choice = body.choices?.[0]?.message;
@@ -138,7 +139,7 @@ export async function runAgent(ctx: ToolContext, history: ChatMessage[]): Promis
   }
 
   if (!content) content = "I could not complete that request. Please try rephrasing.";
-  return { content, provider: "mistral", toolCalls };
+  return { content, provider: ai.provider, toolCalls };
 }
 
 function matchStrategyId(text: string): string | null {

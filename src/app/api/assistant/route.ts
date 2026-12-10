@@ -3,6 +3,7 @@ import { prisma } from "@/server/db";
 import { requireUser } from "@/server/auth";
 import { handle, ok } from "@/server/api";
 import { runAgent, type ChatMessage } from "@/server/ai/agent";
+import { aiConfig } from "@/server/env";
 import { audit } from "@/server/audit";
 
 export async function GET() {
@@ -13,7 +14,7 @@ export async function GET() {
       orderBy: { updatedAt: "desc" },
       include: { messages: { orderBy: { createdAt: "asc" }, take: 100 } },
     });
-    return ok({ conversation, providerConfigured: Boolean(process.env.MISTRAL_API_KEY) });
+    return ok({ conversation, providerConfigured: Boolean(aiConfig()) });
   });
 }
 

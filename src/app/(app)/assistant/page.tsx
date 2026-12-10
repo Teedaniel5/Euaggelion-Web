@@ -120,7 +120,7 @@ export default function AssistantPage() {
             </button>
           </div>
           {!providerConfigured && (
-            <p className="mt-2 text-xs text-slate-500">LLM provider not configured - deterministic command mode active. Set MISTRAL_API_KEY for full conversational reasoning.</p>
+            <p className="mt-2 text-xs text-slate-500">LLM provider not configured - deterministic command mode active. Set GEMINI_API_KEY or MISTRAL_API_KEY for full conversational reasoning.</p>
           )}
         </div>
       </div>
