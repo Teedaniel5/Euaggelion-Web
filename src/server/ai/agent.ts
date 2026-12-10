@@ -25,7 +25,7 @@ Absolute rules:
 You have tools for market analysis, opportunity scanning, trade proposals, execution (gated by operating mode), account summaries, positions, closing positions, risk settings, pausing trading, performance summaries, and strategy switching. Use them instead of guessing.`;
 
 function toolDefinitions() {
-  return [
+  const defs: { name: string; description: string; parameters: object }[] = [
     { name: "analyze_market", description: "Evaluate the user's active strategy rules on an instrument/timeframe using live candle data.", parameters: { type: "object", properties: { instrument: { type: "string" }, timeframe: { type: "string" } } } },
     { name: "find_opportunity", description: "Scan instruments with the active strategy for entry conditions being satisfied.", parameters: { type: "object", properties: { instruments: { type: "array", items: { type: "string" } }, timeframe: { type: "string" } } } },
     { name: "propose_trade", description: "Prepare a trade proposal (goes through the deterministic risk engine). Requires direction.", parameters: { type: "object", properties: { instrument: { type: "string" }, direction: { type: "string", enum: ["BUY", "SELL"] }, stopLoss: { type: "number" }, takeProfit: { type: "number" } } } },
@@ -39,6 +39,7 @@ function toolDefinitions() {
     { name: "switch_strategy", description: "Switch the user's active strategy to another activated strategy.", parameters: { type: "object", properties: { strategyId: { type: "string", enum: STRATEGIES.map((s) => s.id) } } } },
     { name: "ai_status", description: "Report the AI's current trading context (strategy, mode, risk, account).", parameters: { type: "object", properties: {} } },
   ];
+  return defs.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
 }
 
 async function runTool(ctx: ToolContext, name: string, args: Record<string, unknown>): Promise<ToolResult> {
@@ -130,7 +131,7 @@ export async function runAgent(ctx: ToolContext, history: ChatMessage[]): Promis
         const result = await runTool(ctx, name, args);
         toolCalls.push({ name, ok: result.ok });
         await audit({ userId: ctx.userId, category: "AI_COMMAND", action: `tool:${name}`, detail: { args, ok: result.ok } });
-        messages.push({ role: "tool", name, content: JSON.stringify({ ok: result.ok, data: result.data }).slice(0, 6000) });
+        messages.push({ role: "tool", tool_call_id: call.id ?? `${name}-${i}`, name, content: JSON.stringify({ ok: result.ok, data: result.data }).slice(0, 6000) });
       }
       continue;
     }
