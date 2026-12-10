@@ -81,12 +81,14 @@ async function contextHeader(ctx: ToolContext) {
 export async function runAgent(ctx: ToolContext, history: ChatMessage[]): Promise<AgentReply> {
   const toolCalls: { name: string; ok: boolean }[] = [];
 
-  const ai = aiConfig();
-  if (!ai) {
+  const base = aiConfig();
+  if (!base) {
     const last = history.filter((m) => m.role === "user").at(-1)?.content ?? "";
     const reply = await deterministicAgent(ctx, last);
     return { content: reply, provider: "deterministic", toolCalls };
   }
+  const ai = { ...base };
+  let modelRetried = false;
 
   const messages: any[] = [
     { role: "system", content: `${SYSTEM_PROMPT}\n\n${await contextHeader(ctx)}` },
@@ -108,6 +110,13 @@ export async function runAgent(ctx: ToolContext, history: ChatMessage[]): Promis
     });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
+      const suggestion = res.status === 404 ? text.match(/models\/([\w.\-]+)/)?.[1] : undefined;
+      if (suggestion && suggestion !== ai.model && !modelRetried) {
+        modelRetried = true;
+        await audit({ userId: ctx.userId, category: "AI_COMMAND", action: "llm_model_auto_switch", detail: { from: ai.model, to: suggestion } });
+        ai.model = suggestion;
+        continue;
+      }
       content = `The AI provider returned an error (HTTP ${res.status}). No trading data was fabricated. ${text.slice(0, 200)}`;
       await audit({ userId: ctx.userId, category: "AI_COMMAND", action: "llm_error", detail: { status: res.status } });
       return { content, provider: ai.provider, toolCalls };

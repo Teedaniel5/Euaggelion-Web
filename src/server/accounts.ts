@@ -14,14 +14,20 @@ export type ConnectResult = {
 
 export async function connectDerivAccount(
   userId: string,
-  apiToken: string
+  apiToken: string,
+  accountId: string
 ): Promise<ConnectResult> {
   try {
-    const auth = await verifyDerivToken(apiToken);
+    const auth = await verifyDerivToken(apiToken, accountId);
     if (!auth.loginid) {
       return { ok: false, error: "Deriv did not return an account identity for this token." };
     }
-    const logins = await listMt5Logins(apiToken);
+    let logins: Awaited<ReturnType<typeof listMt5Logins>> = [];
+    try {
+      logins = await listMt5Logins(apiToken, accountId);
+    } catch {
+      logins = [];
+    }
     const enc = encryptSecret(apiToken);
 
     const accounts: ConnectResult["accounts"] = [];
@@ -33,6 +39,7 @@ export async function connectDerivAccount(
           userId,
           provider: "deriv_mt5",
           login: auth.loginid,
+          otpAccountId: accountId,
           kind,
           status: "CONNECTED",
           currency: auth.currency ?? "USD",
@@ -46,6 +53,7 @@ export async function connectDerivAccount(
         },
         update: {
           status: "CONNECTED",
+          otpAccountId: accountId,
           credentialCipher: enc.cipher,
           credentialIv: enc.iv,
           credentialTag: enc.tag,
@@ -137,7 +145,10 @@ export async function syncAccount(userId: string, accountId: string) {
       iv: account.credentialIv,
       tag: account.credentialTag,
     });
-    const summary = await getMt5Summary(token, account.login);
+    if (!account.otpAccountId) {
+      throw new Error("This account was connected with the legacy method. Disconnect and reconnect it with your Deriv account ID and API token.");
+    }
+    const summary = await getMt5Summary(token, account.login, account.otpAccountId);
     const updated = await prisma.tradingAccount.update({
       where: { id: account.id },
       data: {

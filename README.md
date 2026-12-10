@@ -38,7 +38,7 @@ No simulated connections, no invented prices, no fake fills:
 
 | Integration | Env vars | Without configuration |
 |---|---|---|
-| Deriv API (real WebSocket to `ws.derivws.com`) | `DERIV_APP_ID`, `DERIV_API_ENDPOINT` | Account connection and market data fail honestly with connection-required status |
+| Deriv API (current platform: REST + OTP WebSocket at `api.derivws.com`) | `DERIV_APP_ID`, `DERIV_API_ENDPOINT`, `DERIV_API_BASE` | Account connection and market data fail honestly with connection-required status |
 | Conversational AI | `GEMINI_API_KEY` **or** `MISTRAL_API_KEY` (+ optional `AI_PROVIDER`, `AI_MODEL`) | Falls back to a deterministic command parser (clearly disclosed in-chat) |
 | MT5 order routing | `MT5_BRIDGE_PROVIDER=metaapi`, `METAAPI_TOKEN`, `METAAPI_ACCOUNT_ID` | Proposals/approvals work end-to-end; execution returns an explicit *bridge not configured* result — never a fake fill |
 | Payments | provider to be added in `src/app/api/subscription` | Paid tier changes are blocked with HTTP 402; nothing pretends to be purchased |

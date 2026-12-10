@@ -2,7 +2,8 @@ export const env = {
   authSecret: process.env.AUTH_SECRET || "euaggelion-dev-secret-change-me",
   encryptionKey: process.env.ENCRYPTION_KEY || "",
   derivAppId: process.env.DERIV_APP_ID || "1089",
-  derivEndpoint: process.env.DERIV_API_ENDPOINT || "wss://ws.derivws.com/websockets/v3",
+  derivEndpoint: process.env.DERIV_API_ENDPOINT || "wss://api.derivws.com/trading/v1/options/ws/public",
+  derivApiBase: process.env.DERIV_API_BASE || "https://api.derivws.com",
   mistralApiKey: process.env.MISTRAL_API_KEY || "",
   mistralModel: process.env.MISTRAL_MODEL || "mistral-large-latest",
   geminiApiKey: process.env.GEMINI_API_KEY || "",
@@ -32,7 +33,7 @@ export function aiConfig() {
       provider: "google" as const,
       url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
       key: env.geminiApiKey,
-      model: env.aiModel || "gemini-2.0-flash",
+      model: env.aiModel || "gemini-flash-latest",
     };
   }
   if (env.aiProvider !== "google" && env.mistralApiKey) {

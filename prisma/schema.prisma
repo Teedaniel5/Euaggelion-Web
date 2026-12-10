@@ -146,6 +146,7 @@ model TradingAccount {
   userId           String
   provider         String           @default("deriv_mt5")
   login            String
+  otpAccountId     String?
   server           String?
   broker           String?
   currency         String           @default("USD")

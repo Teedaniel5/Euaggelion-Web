@@ -11,7 +11,29 @@ export class DerivError extends Error {
   }
 }
 
-type Pending = { resolve: (v: DerivResponse) => void; reject: (e: Error) => void };
+type Pending = { resolve: (v: DerivResponse) => void; reject: (e: Error) => void; accept: Set<string> };
+
+const MSG_TYPE_MAP: Record<string, string[]> = {
+  ticks_history: ["candles", "history", "tick"],
+  ticks: ["tick"],
+  active_symbols: ["active_symbols"],
+  balance: ["balance"],
+  mt5_login_list: ["mt5_login_list"],
+  mt5_account: ["mt5_account"],
+  portfolio: ["portfolio"],
+  profit_table: ["profit_table"],
+  ping: ["ping"],
+  authorize: ["authorize"],
+};
+
+function acceptTypesFor(payload: Record<string, unknown>): Set<string> {
+  const accept = new Set<string>(["error"]);
+  for (const key of Object.keys(payload)) {
+    if (key === "req_id" || key === "subscribe" || key === "passthrough") continue;
+    for (const t of MSG_TYPE_MAP[key] ?? [key]) accept.add(t);
+  }
+  return accept;
+}
 
 class DerivSocket {
   private ws: WebSocket | null = null;
@@ -19,13 +41,15 @@ class DerivSocket {
   private pending = new Map<number, Pending>();
   private connectPromise: Promise<void> | null = null;
 
+  constructor(private endpoint: string, private useAppId: boolean) {}
+
   private connect(): Promise<void> {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) return Promise.resolve();
     if (this.connectPromise) return this.connectPromise;
 
     this.connectPromise = new Promise((resolve, reject) => {
-      const url = `${env.derivEndpoint}?app_id=${env.derivAppId}`;
-      const ws = new WebSocket(url);
+      const url = this.useAppId ? `${this.endpoint}?app_id=${env.derivAppId}` : this.endpoint;
+      const ws = new WebSocket(url, { headers: { "User-Agent": "Mozilla/5.0" } });
       const timeout = setTimeout(() => {
         ws.terminate();
         reject(new DerivError("ConnectionTimeout", "Deriv API connection timed out"));
@@ -40,14 +64,24 @@ class DerivSocket {
       ws.on("message", (data) => {
         try {
           const msg = JSON.parse(data.toString());
+          let p: Pending | undefined;
           if (typeof msg.req_id === "number" && this.pending.has(msg.req_id)) {
-            const p = this.pending.get(msg.req_id)!;
+            p = this.pending.get(msg.req_id);
             this.pending.delete(msg.req_id);
-            if (msg.error) {
-              p.reject(new DerivError(msg.error.code, msg.error.message));
-            } else {
-              p.resolve(msg);
+          } else {
+            for (const [id, candidate] of this.pending) {
+              if (candidate.accept.has(msg.msg_type)) {
+                p = candidate;
+                this.pending.delete(id);
+                break;
+              }
             }
+          }
+          if (!p) return;
+          if (msg.error) {
+            p.reject(new DerivError(msg.error.code ?? "ProviderError", msg.error.message ?? "Deriv API error"));
+          } else {
+            p.resolve(msg);
           }
         } catch {
           /* ignore malformed frames */
@@ -81,6 +115,7 @@ class DerivSocket {
         reject(new DerivError("RequestTimeout", "Deriv API request timed out"));
       }, ttlMs);
       this.pending.set(reqId, {
+        accept: acceptTypesFor(payload),
         resolve: (v) => {
           clearTimeout(timer);
           resolve(v);
@@ -94,16 +129,15 @@ class DerivSocket {
     });
   }
 
-  async sendAuthorized(token: string, payload: Record<string, unknown>): Promise<DerivResponse> {
-    const authed = await this.send({ authorize: token });
-    if (authed.error) throw new DerivError(authed.error.code, authed.error.message);
-    return this.send(payload);
+  async close() {
+    this.ws?.close();
+    this.ws = null;
   }
 }
 
-const globalForDeriv = globalThis as unknown as { derivSocket?: DerivSocket };
-export const derivSocket = globalForDeriv.derivSocket ?? new DerivSocket();
-globalForDeriv.derivSocket = derivSocket;
+const globalForDeriv = globalThis as unknown as { derivPublicSocket?: DerivSocket };
+export const derivSocket = globalForDeriv.derivPublicSocket ?? new DerivSocket(env.derivEndpoint, false);
+globalForDeriv.derivPublicSocket = derivSocket;
 
 export type Mt5AccountSummary = {
   login: number;
@@ -120,29 +154,73 @@ export type Mt5AccountSummary = {
   leverage?: number;
 };
 
-export async function verifyDerivToken(token: string) {
-  const res = await derivSocket.send({ authorize: token });
-  if (res.error) throw new DerivError(res.error.code, res.error.message);
-  const auth = res.authorize ?? {};
-  return {
-    email: auth.email as string | undefined,
-    loginid: auth.loginid as string | undefined,
-    fullname: (auth.fullname || auth.name) as string | undefined,
-    currency: auth.currency as string | undefined,
-    isVirtual: Boolean(auth.is_virtual),
-    balance: typeof auth.balance === "number" ? auth.balance : undefined,
-  };
+export type DerivApiError = { status: number; code: string; message: string };
+
+async function derivRestOtp(token: string, accountId: string): Promise<string> {
+  const res = await fetch(`${env.derivApiBase}/trading/v1/options/accounts/${encodeURIComponent(accountId)}/otp`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Deriv-App-ID": env.derivAppId,
+      "Content-Type": "application/json",
+    },
+    body: "{}",
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = (body as any).errors?.[0];
+    throw new DerivError(
+      err?.code ?? `HTTP_${res.status}`,
+      err?.message ?? `Deriv REST API returned HTTP ${res.status}`
+    );
+  }
+  const url = (body as any).data?.url;
+  if (typeof url !== "string" || !url.startsWith("wss://")) {
+    throw new DerivError("UnexpectedResponse", "Deriv OTP response did not contain a WebSocket URL");
+  }
+  return url;
 }
 
-export async function listMt5Logins(token: string): Promise<Mt5AccountSummary[]> {
-  const res = await derivSocket.sendAuthorized(token, { mt5_login_list: 1 });
-  return (res.mt5_login_list ?? []) as Mt5AccountSummary[];
+async function withAccountSocket<T>(token: string, accountId: string, fn: (socket: DerivSocket) => Promise<T>): Promise<T> {
+  const url = await derivRestOtp(token, accountId);
+  const socket = new DerivSocket(url, false);
+  try {
+    return await fn(socket);
+  } finally {
+    await socket.close();
+  }
 }
 
-export async function getMt5Summary(token: string, login: string): Promise<Mt5AccountSummary> {
-  const res = await derivSocket.sendAuthorized(token, { mt5_account: login });
-  if (res.error) throw new DerivError(res.error.code, res.error.message);
-  return res.mt5_account as Mt5AccountSummary;
+export async function verifyDerivToken(token: string, accountId: string) {
+  return withAccountSocket(token, accountId, async (socket) => {
+    const res = await socket.send({ balance: 1, subscribe: 0 });
+    if (res.error) throw new DerivError(res.error.code, res.error.message);
+    const balance = (res.balance ?? {}) as Record<string, any>;
+    return {
+      email: balance.loginid as string | undefined,
+      loginid: (balance.loginid ?? accountId) as string,
+      fullname: undefined as string | undefined,
+      currency: balance.currency as string | undefined,
+      isVirtual: Boolean(balance.is_virtual),
+      balance: typeof balance.balance === "number" ? balance.balance : undefined,
+    };
+  });
+}
+
+export async function listMt5Logins(token: string, accountId: string): Promise<Mt5AccountSummary[]> {
+  return withAccountSocket(token, accountId, async (socket) => {
+    const res = await socket.send({ mt5_login_list: 1 });
+    if (res.error) throw new DerivError(res.error.code, res.error.message);
+    return (res.mt5_login_list ?? []) as Mt5AccountSummary[];
+  });
+}
+
+export async function getMt5Summary(token: string, login: string, accountId: string): Promise<Mt5AccountSummary> {
+  return withAccountSocket(token, accountId, async (socket) => {
+    const res = await socket.send({ mt5_account: login });
+    if (res.error) throw new DerivError(res.error.code, res.error.message);
+    return res.mt5_account as Mt5AccountSummary;
+  });
 }
 
 export type DerivPosition = {
@@ -156,19 +234,20 @@ export type DerivPosition = {
   longcode?: string;
 };
 
-export async function listOpenPositions(token: string): Promise<DerivPosition[]> {
-  const res = await derivSocket.sendAuthorized(token, { portfolio: 1 });
-  return (res.portfolio?.contracts ?? []) as DerivPosition[];
+export async function listOpenPositions(token: string, accountId: string): Promise<DerivPosition[]> {
+  return withAccountSocket(token, accountId, async (socket) => {
+    const res = await socket.send({ portfolio: 1 });
+    if (res.error) throw new DerivError(res.error.code, res.error.message);
+    return (res.portfolio?.contracts ?? []) as DerivPosition[];
+  });
 }
 
-export async function getProfitTable(token: string, limit = 50) {
-  const res = await derivSocket.sendAuthorized(token, {
-    profit_table: 1,
-    description: 1,
-    limit,
-    sort: "DESC",
+export async function getProfitTable(token: string, accountId: string, limit = 50) {
+  return withAccountSocket(token, accountId, async (socket) => {
+    const res = await socket.send({ profit_table: 1, description: 1, limit, sort: "DESC" });
+    if (res.error) throw new DerivError(res.error.code, res.error.message);
+    return (res.profit_table?.transactions ?? []) as Record<string, any>[];
   });
-  return (res.profit_table?.transactions ?? []) as Record<string, any>[];
 }
 
 export type ActiveSymbol = {
@@ -180,7 +259,8 @@ export type ActiveSymbol = {
 };
 
 export async function listActiveSymbols(): Promise<ActiveSymbol[]> {
-  const res = await derivSocket.send({ active_symbols: "brief", product_type: "basic" });
+  const res = await derivSocket.send({ active_symbols: "brief" });
+  if (res.error) throw new DerivError(res.error.code, res.error.message);
   return (res.active_symbols ?? []) as ActiveSymbol[];
 }
 
