@@ -100,7 +100,32 @@ export default function MonitorPage() {
 
       <section>
         <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-400">Open positions ({open.length})</h2>
-        <div className="card overflow-x-auto">
+        {/* Mobile: stacked position cards */}
+        <div className="card divide-y divide-white/[0.04] md:hidden">
+          {open.length === 0 && <div className="p-6 text-center text-sm text-slate-500">No open positions.</div>}
+          {open.map((t: any) => (
+            <div key={t.id} className="p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-white">{t.instrument}</span>
+                  <span className={`text-xs font-semibold ${t.direction === "BUY" ? "text-profit" : "text-loss"}`}>{t.direction}</span>
+                  <Badge kind="ok">{t.status}</Badge>
+                </div>
+                <span className={`font-mono text-sm ${pnlClass(t.floatingPnl)}`}>{money(t.floatingPnl)}</span>
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-400">
+                <div><span className="text-slate-500">Lots</span> <span className="font-mono">{t.lotSize}</span></div>
+                <div><span className="text-slate-500">Entry</span> <span className="font-mono">{t.entryPrice || "—"}</span></div>
+                <div><span className="text-slate-500">Current</span> <span className="font-mono">{t.currentPrice || "—"}</span></div>
+                <div><span className="text-slate-500">SL / TP</span> <span className="font-mono">{t.stopLoss ?? "—"} / {t.takeProfit ?? "—"}</span></div>
+              </div>
+              <div className="mt-1 text-[11px] text-slate-500">{t.strategyId ?? "Manual"} · Opened {when(t.openedAt)}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Tablet/desktop: full table */}
+        <div className="card hidden overflow-x-auto md:block">
           <table className="table-base">
             <thead>
               <tr><th>Instrument</th><th>Direction</th><th>Lots</th><th>Entry</th><th>Current</th><th>SL</th><th>TP</th><th>Floating P/L</th><th>Strategy</th><th>Status</th><th>Opened</th></tr>

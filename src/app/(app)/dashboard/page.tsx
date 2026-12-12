@@ -145,7 +145,33 @@ export default function DashboardPage() {
           <h2 className="font-display text-lg font-semibold text-white">Trading history</h2>
           <Link href="/monitor" className="text-sm text-gold-300 hover:underline">Open trade monitor</Link>
         </div>
-        <div className="overflow-x-auto">
+        {/* Mobile: stacked trade cards */}
+        <div className="divide-y divide-white/[0.04] md:hidden">
+          {(trades?.history ?? []).length === 0 && (
+            <div className="p-6 text-center text-sm text-slate-500">No closed trades yet. History records only verified executions.</div>
+          )}
+          {(trades?.history ?? []).slice(0, 10).map((t: any) => (
+            <div key={t.id} className="p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-white">{t.instrument}</span>
+                  <span className={`text-xs font-semibold ${t.direction === "BUY" ? "text-profit" : "text-loss"}`}>{t.direction}</span>
+                  <Badge kind={t.source === "AI" ? "gold" : "info"}>{t.source}</Badge>
+                </div>
+                <span className={`font-mono text-sm ${pnlClass(t.closedPnl ?? 0)}`}>{money(t.closedPnl)}</span>
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-2 text-xs text-slate-400">
+                <div><span className="text-slate-500">Lots</span> <span className="font-mono">{t.lotSize}</span></div>
+                <div><span className="text-slate-500">Entry</span> <span className="font-mono">{t.entryPrice || "—"}</span></div>
+                <div><span className="text-slate-500">Exit</span> <span className="font-mono">{t.currentPrice || "—"}</span></div>
+              </div>
+              <div className="mt-1 text-[11px] text-slate-500">Closed {when(t.closedAt)}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Tablet/desktop: full table */}
+        <div className="hidden overflow-x-auto md:block">
           <table className="table-base">
             <thead>
               <tr><th>Instrument</th><th>Direction</th><th>Lots</th><th>Entry</th><th>Exit</th><th>P/L</th><th>Source</th><th>Closed</th></tr>

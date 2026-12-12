@@ -6,11 +6,18 @@
   color-scheme: dark;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
   @apply bg-ink-950 text-slate-200 antialiased;
   background-image: radial-gradient(1200px 600px at 80% -10%, rgba(217, 164, 65, 0.07), transparent 60%),
     radial-gradient(900px 500px at -10% 30%, rgba(47, 142, 244, 0.06), transparent 55%);
   background-attachment: fixed;
+  overflow-x: clip;
+  overflow-wrap: break-word;
 }
 
 .card {
@@ -18,19 +25,28 @@ body {
 }
 
 .btn-primary {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gold-500 px-4 py-2.5 text-sm font-semibold text-ink-950 transition hover:bg-gold-400 disabled:cursor-not-allowed disabled:opacity-50;
+  @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-gold-500 px-4 py-2.5 text-sm font-semibold text-ink-950 transition hover:bg-gold-400 disabled:cursor-not-allowed disabled:opacity-50;
 }
 
 .btn-ghost {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:border-white/20 hover:bg-white/[0.06] disabled:opacity-50;
+  @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:border-white/20 hover:bg-white/[0.06] disabled:opacity-50;
 }
 
 .btn-danger {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl bg-loss/15 px-4 py-2.5 text-sm font-semibold text-loss ring-1 ring-loss/40 transition hover:bg-loss/25 disabled:opacity-50;
+  @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-loss/15 px-4 py-2.5 text-sm font-semibold text-loss ring-1 ring-loss/40 transition hover:bg-loss/25 disabled:opacity-50;
 }
 
 .input {
-  @apply w-full rounded-xl border border-white/10 bg-ink-850 px-4 py-2.5 text-sm text-slate-100 placeholder-slate-500 outline-none transition focus:border-gold-500/60 focus:ring-2 focus:ring-gold-500/20;
+  @apply w-full min-h-[44px] rounded-xl border border-white/10 bg-ink-850 px-4 py-2.5 text-sm text-slate-100 placeholder-slate-500 outline-none transition focus:border-gold-500/60 focus:ring-2 focus:ring-gold-500/20;
+}
+
+/* iOS Safari zooms into inputs with font-size < 16px on focus - keep inputs zoom-free */
+@media (max-width: 640px) {
+  .input,
+  select.input,
+  textarea.input {
+    font-size: 16px;
+  }
 }
 
 .label {
@@ -54,3 +70,29 @@ body {
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: #1a2338; border-radius: 8px; }
+
+/* iOS Safari renders fixed-attachment backgrounds poorly - scroll with the page on phones */
+@media (max-width: 1023px) {
+  body {
+    background-attachment: scroll;
+  }
+}
+
+/* Mobile bottom navigation - clears the iOS home indicator via safe-area inset */
+.bottom-nav {
+  padding-bottom: max(env(safe-area-inset-bottom), 6px);
+}
+
+.bottom-safe {
+  bottom: calc(4.25rem + env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

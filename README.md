@@ -67,6 +67,14 @@ Scripts: `npm run build` (prisma generate + next build), `npm run typecheck`, `n
 
 The **first registered user becomes an administrator** (or any email listed in `ADMIN_EMAILS`).
 
+## Mobile & PWA
+
+- **Fully responsive** from 360 px phones to 1920 px desktops: single-column stacked layouts on phones, sidebar + multi-column dashboards on desktop.
+- **Mobile navigation**: bottom navigation bar (Dashboard, Strategies, AI, Trades, Accounts) plus a hamburger menu with the full page list; safe-area insets keep it clear of the iPhone home indicator.
+- **Touch-friendly**: all buttons, inputs and nav items meet the 44 px minimum tap-target size; inputs use 16 px text on phones so iOS Safari never zooms in on focus.
+- **Installable app (PWA)**: web app manifest, service worker and branded icons. On Android Chrome / Edge: *Menu → Install app*. On iOS Safari: *Share → Add to Home Screen*. On Windows: *Settings → Apps → Install* (Edge). Installed, it opens fullscreen without browser UI.
+- **Offline & slow networks**: static assets load cache-first, pages fall back to a branded offline screen, and `/api/*` is never cached - balances, prices and orders are always live or honestly absent.
+
 ## Security
 
 - Deriv API tokens encrypted at rest with **AES-256-GCM**; never returned to the frontend.
