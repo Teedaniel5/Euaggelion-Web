@@ -64,6 +64,15 @@ export type BridgeAccountInfo = {
 
 const MAGIC = 770077; // magic number stamped on trades placed through the bridge
 
+function sleep(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+// Create the bridge account. MetaApi answers HTTP 202 (a SUCCESS status) with
+// an "AcceptedError" body like { id: 6729, message: "Automatic broker settings
+// detection is in progress, please retry in 60 seconds" } while it contacts the
+// broker — that body is NOT an account. We must keep polling with the SAME
+// transaction-id until a real account ({ id, state }) comes back.
 async function createWithRetry(input: ProvisionInput): Promise<Record<string, any>> {
   const payload = {
     name: `Euaggelion ${input.login}`,
@@ -77,27 +86,38 @@ async function createWithRetry(input: ProvisionInput): Promise<Record<string, an
     // detection find Deriv servers quickly.
     keywords: ["Deriv", "Deriv Limited", "Deriv (SVG) LLC"],
   };
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  // Reuse one transaction id across retries — required by MetaApi so 202
+  // responses poll the same logical request instead of starting a new one.
+  const txnId = transactionId();
+  const deadline = Date.now() + 240_000;
+  let lastMessage = "";
+  while (Date.now() < deadline) {
+    let body: Record<string, any>;
     try {
-      return await metaApiFetch(`${PROVISIONING}/users/current/accounts`, input.authToken, {
+      body = await metaApiFetch(`${PROVISIONING}/users/current/accounts`, input.authToken, {
         method: "POST",
         body: JSON.stringify(payload),
+        headers: { "transaction-id": txnId },
       });
     } catch (err) {
-      lastError = err;
-      // MetaApi sometimes answers "Automatic broker settings detection is in
-      // progress, please retry in N seconds" — wait and retry.
       const msg = err instanceof Error ? err.message : "";
       const wait = msg.match(/retry in (\d+) seconds/i);
       if (wait) {
-        await new Promise((r) => setTimeout(r, Math.min(Number(wait[1]), 60) * 1000));
+        await sleep(Math.min(Number(wait[1]), 60) * 1000);
         continue;
       }
       throw err;
     }
+    const accountId = body._id ?? body.id;
+    const looksLikeAccount = Boolean(accountId) && typeof body.state === "string" && !body.error;
+    if (looksLikeAccount) return body;
+    // 202-style AcceptedError (or unexpected body): wait for the suggested
+    // interval and poll again with the same transaction id.
+    lastMessage = typeof body.message === "string" ? body.message : JSON.stringify(body).slice(0, 200);
+    const wait = lastMessage.match(/retry in (\d+) seconds/i);
+    await sleep(Math.min(wait ? Number(wait[1]) : 15, 60) * 1000);
   }
-  throw lastError;
+  throw new DerivError("MetaApiError", `MetaApi account setup is taking longer than expected (${lastMessage || "no response detail"}). Please wait a minute and try connecting again.`);
 }
 
 export async function provisionMetaApiAccount(input: ProvisionInput): Promise<{ bridgeAccountId: string; info: BridgeAccountInfo }> {
@@ -107,14 +127,18 @@ export async function provisionMetaApiAccount(input: ProvisionInput): Promise<{ 
     throw new DerivError("MetaApiError", "MetaApi did not return an account id");
   }
 
-  await metaApiFetch(`${PROVISIONING}/users/current/accounts/${bridgeAccountId}/deploy`, input.authToken, {
-    method: "POST",
-  });
+  try {
+    await metaApiFetch(`${PROVISIONING}/users/current/accounts/${bridgeAccountId}/deploy`, input.authToken, {
+      method: "POST",
+    });
+  } catch (err) {
+    throw new DerivError("MetaApiError", `MetaApi could not start the cloud server for your account: ${err instanceof Error ? err.message : err}`);
+  }
 
   const deadline = Date.now() + 120_000;
   let state = "";
   while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 4000));
+    await sleep(4000);
     const acct = await metaApiFetch(`${PROVISIONING}/users/current/accounts/${bridgeAccountId}`, input.authToken);
     state = String(acct.state ?? "");
     if (state === "DEPLOYED") break;
