@@ -90,9 +90,17 @@ export async function runAgent(ctx: ToolContext, history: ChatMessage[]): Promis
   const ai = { ...base };
   let modelRetried = false;
 
+  // Sanitize history: newer Gemini models reject requests whose final turn is
+  // a model (assistant) turn, and empty assistant messages break some parsers.
+  const sanitized = history
+    .slice(-12)
+    .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim().length > 0);
+  if (!sanitized.length || sanitized[sanitized.length - 1].role !== "user") {
+    sanitized.push({ role: "user", content: "Continue." });
+  }
   const messages: any[] = [
     { role: "system", content: `${SYSTEM_PROMPT}\n\n${await contextHeader(ctx)}` },
-    ...history.slice(-12),
+    ...sanitized,
   ];
 
   let content = "";

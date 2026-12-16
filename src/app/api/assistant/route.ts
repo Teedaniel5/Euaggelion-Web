@@ -38,11 +38,15 @@ export async function POST(req: Request) {
     await prisma.aiMessage.create({ data: { conversationId: conversation.id, role: "user", content: message } });
     await audit({ userId: user.id, category: "AI_COMMAND", action: "user_message", detail: { length: message.length } });
 
+    // Take the LATEST messages (desc + reverse) — asc+take would return the
+    // oldest window once the conversation grows, dropping the user's new
+    // message entirely and ending the request on a model turn (Gemini 400).
     const prior = await prisma.aiMessage.findMany({
       where: { conversationId: conversation.id },
-      orderBy: { createdAt: "asc" },
+      orderBy: { createdAt: "desc" },
       take: 20,
     });
+    prior.reverse();
     const history: ChatMessage[] = prior.map((m) => ({ role: m.role as ChatMessage["role"], content: m.content }));
 
     const reply = await runAgent({ userId: user.id, email: user.email }, history);
