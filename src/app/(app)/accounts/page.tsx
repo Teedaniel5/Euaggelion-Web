@@ -108,7 +108,8 @@ export default function AccountsPage() {
           <form onSubmit={connectMt5} className="mt-5 grid gap-3 md:grid-cols-3">
             <input
               className="input"
-              placeholder="MT5 login (e.g. 40841460)"
+              placeholder="Login ID (e.g. 40841460)"
+              aria-label="MT5 Login ID"
               value={mt5Login}
               onChange={(e) => setMt5Login(e.target.value)}
               required
@@ -118,7 +119,8 @@ export default function AccountsPage() {
             <input
               type="password"
               className="input"
-              placeholder="MT5 trading (master) password"
+              placeholder="Password"
+              aria-label="MT5 trading password"
               value={mt5Password}
               onChange={(e) => setMt5Password(e.target.value)}
               required
@@ -127,6 +129,7 @@ export default function AccountsPage() {
             <input
               className="input"
               placeholder="Server (e.g. Deriv-Demo)"
+              aria-label="MT5 server"
               value={mt5Server}
               onChange={(e) => setMt5Server(e.target.value)}
               required
@@ -182,7 +185,7 @@ export default function AccountsPage() {
               />
               <input
                 className="input"
-                placeholder="MT5 login (e.g. 40841460)"
+                placeholder="Login ID (e.g. 40841460)"
                 value={mt5Login}
                 onChange={(e) => setMt5Login(e.target.value)}
                 required
@@ -192,7 +195,7 @@ export default function AccountsPage() {
               <input
                 type="password"
                 className="input"
-                placeholder="MT5 trading (master) password"
+                placeholder="Password"
                 value={mt5Password}
                 onChange={(e) => setMt5Password(e.target.value)}
                 required
@@ -200,7 +203,7 @@ export default function AccountsPage() {
               />
               <input
                 className="input"
-                placeholder="MT5 server (e.g. Deriv-Demo)"
+                placeholder="Server (e.g. Deriv-Demo)"
                 value={mt5Server}
                 onChange={(e) => setMt5Server(e.target.value)}
                 required
