@@ -13,7 +13,10 @@ export const env = {
     .split(",")
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean),
-  mt5BridgeProvider: process.env.MT5_BRIDGE_PROVIDER || "",
+  // METAAPI_TOKEN alone is enough to activate the MetaApi bridge (per-account
+  // provisioning); MT5_BRIDGE_PROVIDER stays as an explicit override.
+  mt5BridgeProvider:
+    process.env.MT5_BRIDGE_PROVIDER || (process.env.METAAPI_TOKEN ? "metaapi" : ""),
   metaapiToken: process.env.METAAPI_TOKEN || "",
   metaapiAccountId: process.env.METAAPI_ACCOUNT_ID || "",
   // Transactional email (Resend). Required for password-reset emails.
