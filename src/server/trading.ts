@@ -1,5 +1,5 @@
 import { prisma } from "./db";
-import { evaluateRisk, ensureRiskSettings, positionSizeFromRisk } from "./risk";
+import { evaluateRisk, ensureRiskSettings } from "./risk";
 import { executeOrder, closePosition } from "./execution";
 import { notify } from "./notify";
 import { audit } from "./audit";
@@ -24,19 +24,11 @@ export async function proposeTrade(input: ProposeInput) {
   const account = await getPrimaryAccount(input.userId);
   const settings = await ensureRiskSettings(input.userId);
 
-  let lotSize = input.lotSize ?? null;
-  let riskAmount = 0;
-  if (account && account.equity > 0) {
-    const computed = positionSizeFromRisk(
-      account.equity,
-      settings.riskPercentPerTrade,
-      input.stopLoss ? input.stopLoss : null,
-      input.stopLoss,
-      settings.maxLotSize
-    );
-    lotSize = lotSize ?? computed;
-    riskAmount = Math.abs((input.stopLoss ?? 0) && lotSize ? 0 : 0) || estimateRisk(account.equity, settings.riskPercentPerTrade);
-  }
+  // Contract/tick-value specifications are not yet retrieved from the selected
+  // MT5 symbol. Never invent a lot size or claim a monetary risk estimate.
+  // Proposals remain blocked until an instrument-aware calculator is integrated.
+  const lotSize = input.lotSize ?? 0;
+  const riskAmount = Number.MAX_SAFE_INTEGER;
 
   const decision = await evaluateRisk(input.userId, {
     instrument: input.instrument,
