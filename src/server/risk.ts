@@ -101,6 +101,22 @@ export async function evaluateRisk(
   );
 
   add(
+    "connected_account",
+    Boolean(account && account.status === "CONNECTED" && equity > 0),
+    account && account.status === "CONNECTED" && equity > 0
+      ? "A connected account with positive equity is available."
+      : "No verified connected trading account with positive equity is available. Trading is blocked."
+  );
+
+  add(
+    "positive_lot_size",
+    Number.isFinite(intent.lotSize) && intent.lotSize > 0,
+    Number.isFinite(intent.lotSize) && intent.lotSize > 0
+      ? `Proposed volume ${intent.lotSize} is positive.`
+      : "A valid positive lot size is required. Trading is blocked."
+  );
+
+  add(
     "lot_size",
     intent.lotSize <= settings.maxLotSize,
     intent.lotSize <= settings.maxLotSize
