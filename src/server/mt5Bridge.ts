@@ -1,3 +1,4 @@
+import { randomBytes } from "crypto";
 import { env } from "./env";
 import { DerivError } from "./deriv";
 
@@ -7,21 +8,37 @@ function clientApiHost(region: string) {
   return `https://mt-client-api-v1.${region || "new-york"}.agiliumtrade.ai`;
 }
 
+// MetaApi provisioning API requires a random 32-character transaction id header
+// on every request so it can identify/deduplicate transactions.
+function transactionId() {
+  return randomBytes(16).toString("hex");
+}
+
 async function metaApiFetch(url: string, authToken: string, init?: RequestInit) {
   const res = await fetch(url, {
     ...init,
     headers: {
       "auth-token": authToken,
       "Content-Type": "application/json",
+      Accept: "application/json",
+      "transaction-id": transactionId(),
       ...(init?.headers ?? {}),
     },
   });
-  const body = await res.json().catch(() => ({}));
+  const body = (await res.json().catch(() => ({}))) as Record<string, any>;
   if (!res.ok) {
-    const message = (body as any).message ?? (body as any).details ?? JSON.stringify(body).slice(0, 300);
-    throw new DerivError("MetaApiError", `MetaApi returned HTTP ${res.status}: ${message}`);
+    // Surface everything MetaApi tells us: message plus structured details
+    // (e.g. E_SRV_NOT_FOUND carries suggested server names in details).
+    const base = body.message ?? body.error ?? "error";
+    let detail = "";
+    if (body.details) {
+      detail = typeof body.details === "string" ? body.details : JSON.stringify(body.details);
+    } else if (!body.message && Object.keys(body).length) {
+      detail = JSON.stringify(body).slice(0, 400);
+    }
+    throw new DerivError("MetaApiError", `MetaApi returned HTTP ${res.status}: ${base}${detail ? ` [${detail}]` : ""}`);
   }
-  return body as Record<string, any>;
+  return body;
 }
 
 export type ProvisionInput = {
@@ -45,19 +62,46 @@ export type BridgeAccountInfo = {
   connectionStatus?: string;
 };
 
+const MAGIC = 770077; // magic number stamped on trades placed through the bridge
+
+async function createWithRetry(input: ProvisionInput): Promise<Record<string, any>> {
+  const payload = {
+    name: `Euaggelion ${input.login}`,
+    login: input.login,
+    password: input.password,
+    server: input.server,
+    region: input.region || "new-york",
+    platform: "mt5" as const,
+    magic: MAGIC,
+    // Broker company keywords help MetaApi's automatic broker-settings
+    // detection find Deriv servers quickly.
+    keywords: ["Deriv", "Deriv Limited", "Deriv (SVG) LLC"],
+  };
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await metaApiFetch(`${PROVISIONING}/users/current/accounts`, input.authToken, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    } catch (err) {
+      lastError = err;
+      // MetaApi sometimes answers "Automatic broker settings detection is in
+      // progress, please retry in N seconds" — wait and retry.
+      const msg = err instanceof Error ? err.message : "";
+      const wait = msg.match(/retry in (\d+) seconds/i);
+      if (wait) {
+        await new Promise((r) => setTimeout(r, Math.min(Number(wait[1]), 60) * 1000));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
 export async function provisionMetaApiAccount(input: ProvisionInput): Promise<{ bridgeAccountId: string; info: BridgeAccountInfo }> {
-  const created = await metaApiFetch(`${PROVISIONING}/users/current/accounts`, input.authToken, {
-    method: "POST",
-    body: JSON.stringify({
-      name: `Euaggelion ${input.login}`,
-      login: input.login,
-      password: input.password,
-      server: input.server,
-      region: input.region || "new-york",
-      platform: "mt5",
-      copyFactory: 1,
-    }),
-  });
+  const created = await createWithRetry(input);
   const bridgeAccountId = String(created._id ?? created.id ?? "");
   if (!bridgeAccountId) {
     throw new DerivError("MetaApiError", "MetaApi did not return an account id");
