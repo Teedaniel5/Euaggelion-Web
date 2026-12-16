@@ -174,7 +174,7 @@ export async function provisionMetaApiAccount(input: ProvisionInput): Promise<{ 
     if (attempt > 0) await sleep(5000);
     try {
       info = await metaApiFetch(
-        `${clientApiHost(actualRegion)}/users/current/accounts/${bridgeAccountId}/account-info`,
+        `${clientApiHost(actualRegion)}/users/current/accounts/${bridgeAccountId}/account-information`,
         input.authToken
       );
       break;
@@ -191,7 +191,7 @@ export async function provisionMetaApiAccount(input: ProvisionInput): Promise<{ 
 
 export async function getBridgeAccountInfo(authToken: string, bridgeAccountId: string, region: string): Promise<BridgeAccountInfo> {
   const info = await metaApiFetch(
-    `${clientApiHost(region)}/users/current/accounts/${bridgeAccountId}/account-info`,
+    `${clientApiHost(region)}/users/current/accounts/${bridgeAccountId}/account-information`,
     authToken
   );
   return info as BridgeAccountInfo;
