@@ -110,7 +110,15 @@ export async function connectMt5Account(
   try {
     const { bridgeAccountId, info } = await provisionMetaApiAccount(input);
     const serverName = (info.server ?? input.server ?? "").toString();
-    const kind: "DEMO" | "REAL" = /demo|virtual/i.test(serverName) ? "DEMO" : "REAL";
+    // Do not silently classify an unknown server as REAL. Require an explicit
+    // demo/virtual or real/live marker until the broker provides authoritative
+    // account-type metadata.
+    const isDemo = /demo|virtual/i.test(serverName);
+    const isReal = /real|live/i.test(serverName);
+    if (!isDemo && !isReal) {
+      throw new Error("MetaApi connected, but the account type could not be verified from the server name. Confirm the account type before saving it.");
+    }
+    const kind: "DEMO" | "REAL" = isDemo ? "DEMO" : "REAL";
     const tokenEnc = encryptSecret(input.authToken);
     const passEnc = encryptSecret(input.password);
     const balance = info.balance ?? 0;
