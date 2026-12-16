@@ -39,10 +39,10 @@ export async function connectDerivAccount(
         lastError = error instanceof Error ? error.message : "Verification failed";
       }
       await prisma.tradingAccount.upsert({
-        where: { userId_provider_login: { userId, provider: "deriv_mt5", login: da.account_id } },
+        where: { userId_provider_login: { userId, provider: "deriv_options", login: da.account_id } },
         create: {
           userId,
-          provider: "deriv_mt5",
+          provider: "deriv_options",
           login: da.account_id,
           otpAccountId: da.account_id,
           kind,
@@ -194,6 +194,21 @@ export async function syncAccount(userId: string, accountId: string) {
           lastSyncAt: new Date(),
         },
       });
+    }
+    if (account.provider === "deriv_options") {
+      if (!account.otpAccountId) throw new Error("Deriv account authorization details are missing. Disconnect and reconnect this account.");
+      const live = await getAccountBalance(token, account.otpAccountId);
+      const updated = await prisma.tradingAccount.update({
+        where: { id: account.id },
+        data: {
+          status: "CONNECTED",
+          balance: live.balance ?? account.balance,
+          equity: live.balance ?? account.equity,
+          currency: live.currency ?? account.currency,
+          lastSyncAt: new Date(),
+        },
+      });
+      return updated;
     }
     if (!account.otpAccountId) {
       throw new Error("This account was connected with the legacy method. Disconnect and reconnect it.");
