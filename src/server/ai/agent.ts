@@ -105,17 +105,38 @@ export async function runAgent(ctx: ToolContext, history: ChatMessage[]): Promis
 
   let content = "";
   for (let i = 0; i < 6; i++) {
-    const res = await fetch(ai.url, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${ai.key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: ai.model,
-        messages,
-        tools: toolDefinitions(),
-        tool_choice: "auto",
-        temperature: 0.3,
-      }),
-    });
+    let res: Response;
+    try {
+      res = await fetch(ai.url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${ai.key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: ai.model,
+          messages,
+          tools: toolDefinitions(),
+          tool_choice: "auto",
+          temperature: 0.3,
+        }),
+        signal: AbortSignal.timeout(60_000),
+      });
+    } catch (err) {
+      // Network timeouts on the LLM call: retry once, then fail honestly.
+      if (i === 0) {
+        await new Promise((r) => setTimeout(r, 3000));
+        continue;
+      }
+      content = `The AI provider connection timed out. No trading data was fabricated. Please try again.`;
+      await audit({ userId: ctx.userId, category: "AI_COMMAND", action: "llm_error", detail: { status: "timeout" } });
+      return { content, provider: ai.provider, toolCalls };
+    }
+    if (res.status === 429 || res.status === 503) {
+      // Provider overload / rate limit: back off briefly and retry while we
+      // still have loop iterations left, instead of failing the whole turn.
+      if (i < 4) {
+        await new Promise((r) => setTimeout(r, 4000 * (i + 1)));
+        continue;
+      }
+    }
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       const suggestion = res.status === 404 ? text.match(/models\/([\w.\-]+)/)?.[1] : undefined;
