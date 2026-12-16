@@ -201,6 +201,113 @@ export async function bridgePositions(authToken: string, bridgeAccountId: string
   return Array.isArray(res) ? res : ((res as any).positions ?? []);
 }
 
+export type SymbolSpec = {
+  symbol: string;
+  tickSize: number;
+  tickValue: number;
+  minVolume: number;
+  maxVolume: number;
+  volumeStep: number;
+};
+
+// Map the app's Deriv instrument codes to the symbol names used on Deriv MT5
+// servers. Falls back to exact/case-insensitive matching against the account's
+// real symbol list when no mapping entry exists.
+const INSTRUMENT_TO_MT5: Record<string, string> = {
+  R_10: "Volatility 10 Index",
+  R_25: "Volatility 25 Index",
+  R_50: "Volatility 50 Index",
+  R_75: "Volatility 75 Index",
+  R_100: "Volatility 100 Index",
+  "1HZ10V": "Volatility 10 (1s) Index",
+  "1HZ25V": "Volatility 25 (1s) Index",
+  "1HZ50V": "Volatility 50 (1s) Index",
+  "1HZ75V": "Volatility 75 (1s) Index",
+  "1HZ100V": "Volatility 100 (1s) Index",
+  BOOM300: "Boom 300 Index",
+  BOOM500: "Boom 500 Index",
+  BOOM1000: "Boom 1000 Index",
+  CRASH300: "Crash 300 Index",
+  CRASH500: "Crash 500 Index",
+  CRASH1000: "Crash 1000 Index",
+  stpRNG: "Step Index",
+};
+
+function normalizeSymbol(value: string) {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+export async function listBridgeSymbols(authToken: string, bridgeAccountId: string, region: string): Promise<string[]> {
+  try {
+    const res = await metaApiFetch(
+      `${clientApiHost(region)}/users/current/accounts/${bridgeAccountId}/symbols`,
+      authToken
+    );
+    return Array.isArray(res) ? (res as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function resolveMt5Symbol(
+  authToken: string,
+  bridgeAccountId: string,
+  region: string,
+  instrument: string
+): Promise<string | null> {
+  const candidates = [instrument, INSTRUMENT_TO_MT5[instrument]].filter(Boolean) as string[];
+  const symbols = await listBridgeSymbols(authToken, bridgeAccountId, region);
+  if (!symbols.length) return candidates[0];
+  for (const candidate of candidates) {
+    if (symbols.includes(candidate)) return candidate;
+  }
+  const normalized = new Map(symbols.map((s) => [normalizeSymbol(s), s]));
+  for (const candidate of candidates) {
+    const hit = normalized.get(normalizeSymbol(candidate));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+export async function getSymbolSpecification(
+  authToken: string,
+  bridgeAccountId: string,
+  region: string,
+  mt5Symbol: string
+): Promise<SymbolSpec | null> {
+  const res = await metaApiFetch(
+    `${clientApiHost(region)}/users/current/accounts/${bridgeAccountId}/symbols/${encodeURIComponent(mt5Symbol)}/specification`,
+    authToken
+  );
+  const spec = res as Record<string, any>;
+  if (!spec || typeof spec !== "object") return null;
+  return {
+    symbol: String(spec.symbol ?? mt5Symbol),
+    tickSize: Number(spec.tickSize ?? 0),
+    tickValue: Number(spec.tickValue ?? 0),
+    minVolume: Number(spec.minVolume ?? 0),
+    maxVolume: Number(spec.maxVolume ?? 0),
+    volumeStep: Number(spec.volumeStep ?? 0.01),
+  };
+}
+
+export async function getSymbolCurrentPrice(
+  authToken: string,
+  bridgeAccountId: string,
+  region: string,
+  mt5Symbol: string
+): Promise<{ bid: number; ask: number } | null> {
+  const res = await metaApiFetch(
+    `${clientApiHost(region)}/users/current/accounts/${bridgeAccountId}/symbols/${encodeURIComponent(mt5Symbol)}/current-price`,
+    authToken
+  );
+  const price = res as Record<string, any>;
+  const bid = Number(price?.bid ?? NaN);
+  const ask = Number(price?.ask ?? NaN);
+  if (!Number.isFinite(bid) && !Number.isFinite(ask)) return null;
+  return { bid, ask };
+}
+
 export function bridgeConfiguredForEnv() {
   return env.mt5BridgeProvider === "metaapi" && Boolean(env.metaapiToken);
 }

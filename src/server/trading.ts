@@ -4,6 +4,13 @@ import { executeOrder, closePosition } from "./execution";
 import { notify } from "./notify";
 import { audit } from "./audit";
 import { getPrimaryAccount } from "./accounts";
+import { decryptSecret } from "./crypto";
+import {
+  getSymbolSpecification,
+  getSymbolCurrentPrice,
+  resolveMt5Symbol,
+  type SymbolSpec,
+} from "./mt5Bridge";
 import type { TradeDirection } from "../../generated/prisma";
 
 export type ProposeInput = {
@@ -24,11 +31,69 @@ export async function proposeTrade(input: ProposeInput) {
   const account = await getPrimaryAccount(input.userId);
   const settings = await ensureRiskSettings(input.userId);
 
-  // Contract/tick-value specifications are not yet retrieved from the selected
-  // MT5 symbol. Never invent a lot size or claim a monetary risk estimate.
-  // Proposals remain blocked until an instrument-aware calculator is integrated.
-  const lotSize = input.lotSize ?? 0;
-  const riskAmount = Number.MAX_SAFE_INTEGER;
+  // Size positions from the broker's own symbol specification (tick value,
+  // tick size, volume step). When real specs cannot be retrieved we fail
+  // closed: no invented lot sizes, no invented monetary risk.
+  let lotSize = input.lotSize ?? 0;
+  let riskAmount = Number.MAX_SAFE_INTEGER;
+  let entryPrice: number | null = null;
+  const sizingNotes: string[] = [];
+
+  const bridgeAccountId = account?.provider === "metaapi_mt5" ? account.bridgeAccountId : null;
+  const bridgeRegion = account?.provider === "metaapi_mt5" ? account.bridgeRegion : null;
+  const credentialCipher = account?.provider === "metaapi_mt5" ? account.credentialCipher : null;
+  const mt5Ready =
+    account?.provider === "metaapi_mt5" &&
+    account.status === "CONNECTED" &&
+    Boolean(credentialCipher && bridgeAccountId && bridgeRegion);
+
+  if (mt5Ready && account && bridgeAccountId && bridgeRegion && credentialCipher) {
+    try {
+      const token = decryptSecret({
+        cipher: account.credentialCipher,
+        iv: account.credentialIv,
+        tag: account.credentialTag,
+      });
+      const mt5Symbol = await resolveMt5Symbol(token, bridgeAccountId, bridgeRegion, input.instrument);
+      if (!mt5Symbol) {
+        sizingNotes.push(`Instrument ${input.instrument} was not found on the connected MT5 account; connect a matching Deriv MT5 account or choose a supported instrument.`);
+      } else {
+        const spec: SymbolSpec | null = await getSymbolSpecification(token, bridgeAccountId, bridgeRegion, mt5Symbol);
+        const price = await getSymbolCurrentPrice(token, bridgeAccountId, bridgeRegion, mt5Symbol);
+        const mid = price ? (price.bid + price.ask) / 2 : NaN;
+        const slDistance =
+          input.stopLoss && Number.isFinite(mid) ? Math.abs(mid - input.stopLoss) : null;
+        if (!spec || !(spec.tickSize > 0) || !(spec.tickValue > 0) || !slDistance) {
+          sizingNotes.push(
+            !spec
+              ? `Broker specification for ${mt5Symbol} is unavailable; refusing to guess lot size.`
+              : !input.stopLoss
+                ? "A stop-loss price is required to size this trade from real broker data."
+                : `Live price for ${mt5Symbol} is unavailable; refusing to guess lot size.`
+          );
+        } else {
+          entryPrice = Number(mid.toFixed(spec.tickSize < 0.01 ? 5 : 2));
+          const riskPerLot = (slDistance / spec.tickSize) * spec.tickValue;
+          if (!input.lotSize) {
+            const riskBudget = account.equity * (settings.riskPercentPerTrade / 100);
+            const step = spec.volumeStep > 0 ? spec.volumeStep : 0.01;
+            let lots = Math.floor(riskBudget / riskPerLot / step) * step;
+            lots = Math.min(lots, settings.maxLotSize, spec.maxVolume > 0 ? spec.maxVolume : settings.maxLotSize);
+            lots = Math.round(lots / step) * step;
+            lotSize = Number(lots.toFixed(2));
+            if (lotSize < spec.minVolume) {
+              sizingNotes.push(`Computed size ${lotSize} is below the broker minimum ${spec.minVolume} lots for ${mt5Symbol}; the risk check below fails closed instead of oversizing.`);
+            }
+          }
+          riskAmount = Number((lotSize * riskPerLot).toFixed(2));
+        }
+      }
+    } catch (err) {
+      sizingNotes.push(`Broker data lookup failed: ${err instanceof Error ? err.message : "unknown error"}. Refusing to guess lot size.`);
+    }
+  } else if (!mt5Ready) {
+    sizingNotes.push("No connected MT5 execution account is available; AI proposals stay blocked until an MT5 login is connected on the Accounts page.");
+  }
 
   const decision = await evaluateRisk(input.userId, {
     instrument: input.instrument,
@@ -36,11 +101,12 @@ export async function proposeTrade(input: ProposeInput) {
     lotSize: lotSize ?? 0,
     stopLoss: input.stopLoss,
     takeProfit: input.takeProfit,
-    entryPrice: null,
+    entryPrice,
     riskAmount,
     source: input.source ?? "AI",
     strategyId: input.strategyId ?? null,
   });
+  for (const note of sizingNotes) decision.violations.push(note);
 
   const proposal = await prisma.tradeProposal.create({
     data: {
