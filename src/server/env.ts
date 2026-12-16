@@ -16,6 +16,11 @@ export const env = {
   mt5BridgeProvider: process.env.MT5_BRIDGE_PROVIDER || "",
   metaapiToken: process.env.METAAPI_TOKEN || "",
   metaapiAccountId: process.env.METAAPI_ACCOUNT_ID || "",
+  // Transactional email (Resend). Required for password-reset emails.
+  resendApiKey: process.env.RESEND_API_KEY || "",
+  emailFrom: process.env.EMAIL_FROM || "Euaggelion <onboarding@resend.dev>",
+  // Public origin used inside emails; falls back to the request origin.
+  appUrl: (process.env.NEXT_PUBLIC_APP_URL || "").replace(/\/$/, ""),
 };
 
 export const integrationStatus = () => ({
@@ -24,6 +29,7 @@ export const integrationStatus = () => ({
   aiProvider: Boolean(aiConfig()),
   mt5ExecutionBridge:
     env.mt5BridgeProvider === "metaapi" && Boolean(env.metaapiToken) ? "metaapi" : "not_configured",
+  emailDelivery: env.resendApiKey ? "resend" : "not_configured",
   payments: "not_configured",
 });
 

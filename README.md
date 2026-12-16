@@ -55,7 +55,8 @@ createdb euaggelion
 # 2. Configure
 cp .env.example .env
 #    set DATABASE_URL, AUTH_SECRET, ENCRYPTION_KEY (openssl rand -hex 32)
-#    optionally: DERIV_APP_ID, GEMINI_API_KEY (or MISTRAL_API_KEY), METAAPI_TOKEN, ADMIN_EMAILS
+#    optionally: DERIV_APP_ID, GEMINI_API_KEY (or MISTRAL_API_KEY), METAAPI_TOKEN, ADMIN_EMAILS,
+#    RESEND_API_KEY (enables password-reset emails), EMAIL_FROM, NEXT_PUBLIC_APP_URL
 
 # 3. Install, schema, run
 npm install
@@ -80,6 +81,7 @@ The app is a standard Next.js application and deploys free on [Vercel](https://v
    - `DERIV_APP_ID`, `DERIV_API_ENDPOINT`, `DERIV_API_BASE`
    - `AI_PROVIDER=google`, `GEMINI_API_KEY`, optionally `AI_MODEL`
    - `ADMIN_EMAILS=your@email.com`
+   - `RESEND_API_KEY` - free key from [resend.com](https://resend.com); enables password-reset emails (without it users cannot recover a forgotten password)
    - Optional bridge: `MT5_BRIDGE_PROVIDER`, `METAAPI_TOKEN`, `METAAPI_ACCOUNT_ID`
 4. Click **Deploy** - the build runs `prisma generate && next build` automatically.
 5. Push the database schema once from your machine: `npx prisma db push` (already done against Neon in this project).
