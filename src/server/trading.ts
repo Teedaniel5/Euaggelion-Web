@@ -208,6 +208,15 @@ export async function closeAiTrades(userId: string, tradeIds?: string[]) {
       continue;
     }
     const res = await closePosition(userId, t.brokerTicket, t.accountId ?? undefined);
+    if (!res.closed) {
+      // Keep the local position OPEN until the broker confirms the close.
+      await prisma.trade.update({
+        where: { id: t.id },
+        data: { executionNote: `Close not confirmed: ${res.message}` },
+      });
+      results.push({ tradeId: t.id, closed: false, message: res.message });
+      continue;
+    }
     await prisma.trade.update({
       where: { id: t.id },
       data: {
@@ -218,7 +227,7 @@ export async function closeAiTrades(userId: string, tradeIds?: string[]) {
       },
     });
     await notify(userId, "TRADE_CLOSED", `Trade closed: ${t.instrument}`, res.message);
-    results.push({ tradeId: t.id, closed: res.closed, message: res.message });
+    results.push({ tradeId: t.id, closed: true, message: res.message });
   }
   return results;
 }
