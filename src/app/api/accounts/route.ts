@@ -3,7 +3,7 @@ import { prisma } from "@/server/db";
 import { requireUser } from "@/server/auth";
 import { handle, ok } from "@/server/api";
 import { connectDerivAccount, connectMt5Account } from "@/server/accounts";
-import { integrationStatus } from "@/server/env";
+import { env, integrationStatus } from "@/server/env";
 
 export async function GET() {
   return handle(async () => {
@@ -24,6 +24,7 @@ export async function GET() {
 const connectSchema = z.object({
   mode: z.enum(["deriv", "mt5"]).default("deriv"),
   apiToken: z.string().min(8).max(300).optional(),
+  // Optional: when omitted, the platform's own MetaApi token (METAAPI_TOKEN env) is used.
   metaApiToken: z.string().min(8).max(300).optional(),
   mt5Login: z.string().min(1).max(100).optional(),
   mt5Password: z.string().min(1).max(200).optional(),
@@ -36,18 +37,29 @@ export async function POST(req: Request) {
     const user = await requireUser();
     const body = connectSchema.parse(await req.json());
     if (body.mode === "mt5") {
-      if (!body.metaApiToken || !body.mt5Login || !body.mt5Password || !body.mt5Server || !body.region) {
+      if (!body.mt5Login || !body.mt5Password || !body.mt5Server) {
         return ok(
-          { error: "MetaApi token, MT5 login, MT5 trading password, server name and region are all required." },
+          { error: "Your MT5 login, trading password and server name are all required - the same three details you use to log in to MT5 on Deriv." },
+          { status: 400 }
+        );
+      }
+      // Resolve the bridge token: the visitor's own, or the platform's configured one.
+      const authToken = body.metaApiToken?.trim() || env.metaapiToken || "";
+      if (!authToken) {
+        return ok(
+          {
+            error:
+              "No MetaApi bridge token is available. Either add your own MetaApi token under Advanced, or the site owner can configure METAAPI_TOKEN in the hosting environment to make this a one-step connection for everyone.",
+          },
           { status: 400 }
         );
       }
       const result = await connectMt5Account(user.id, {
-        authToken: body.metaApiToken,
+        authToken,
         login: body.mt5Login,
         password: body.mt5Password,
         server: body.mt5Server,
-        region: body.region,
+        region: body.region || "new-york",
       });
       if (!result.ok) return ok({ error: result.error }, { status: 400 });
       return ok(result);

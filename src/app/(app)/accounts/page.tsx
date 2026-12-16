@@ -51,7 +51,7 @@ export default function AccountsPage() {
     try {
       const res = await post("/api/accounts", {
         mode: "mt5",
-        metaApiToken,
+        ...(metaApiToken ? { metaApiToken } : {}),
         mt5Login,
         mt5Password,
         mt5Server,
@@ -85,6 +85,7 @@ export default function AccountsPage() {
 
   const accounts = data?.accounts ?? [];
   const bridge = data?.integrations?.mt5ExecutionBridge;
+  const platformBridge = bridge === "metaapi";
 
   return (
     <div className="space-y-8">
@@ -99,63 +100,129 @@ export default function AccountsPage() {
       <section className="card p-6">
         <h2 className="font-display text-lg font-semibold text-white">Connect MT5 for live trading</h2>
         <p className="mt-2 text-sm text-slate-400">
-          Deriv&apos;s API can read your MT5 account data, but placing MT5 orders requires a server-side bridge. Euaggelion
-          provisions one automatically through MetaApi using your MT5 login details — the same details you use when you
-          log in to MT5 from Deriv.
+          {platformBridge
+            ? "Enter the same three details you use to log in to MT5 on Deriv. Euaggelion connects the trading bridge for you automatically."
+            : "Deriv's API can read your MT5 account data, but placing MT5 orders requires a server-side bridge. Create a free account at app.metaapi.cloud, copy your auth token, and connect with the same MT5 login details you use on Deriv."}
         </p>
-        <ol className="mt-3 space-y-1 text-sm text-slate-400">
-          <li>1. Create a free account at <span className="text-slate-200">app.metaapi.cloud</span> and copy your auth token.</li>
-          <li>2. In your MT5 terminal (or the Deriv dashboard) find your <span className="text-slate-200">MT5 login number</span> and <span className="text-slate-200">server name</span> (e.g. <span className="font-mono text-slate-300">Deriv-Demo</span> or <span className="font-mono text-slate-300">DerivSVG-Real</span>).</li>
-          <li>3. Use your MT5 <span className="text-slate-200">trading password</span> (master password) — never the investor (read-only) password.</li>
-          <li>4. Pick the MetaApi region closest to you. The account is deployed and verified with a live balance check before it is stored.</li>
-        </ol>
-        <form onSubmit={connectMt5} className="mt-5 grid gap-3 md:grid-cols-2">
-          <input
-            type="password"
-            className="input md:col-span-2"
-            placeholder="MetaApi auth token"
-            value={metaApiToken}
-            onChange={(e) => setMetaApiToken(e.target.value)}
-            required
-            minLength={8}
-            autoComplete="off"
-          />
-          <input
-            className="input"
-            placeholder="MT5 login (e.g. 30281234)"
-            value={mt5Login}
-            onChange={(e) => setMt5Login(e.target.value)}
-            required
-            autoComplete="off"
-          />
-          <input
-            type="password"
-            className="input"
-            placeholder="MT5 trading (master) password"
-            value={mt5Password}
-            onChange={(e) => setMt5Password(e.target.value)}
-            required
-            autoComplete="new-password"
-          />
-          <input
-            className="input"
-            placeholder="MT5 server (e.g. Deriv-Demo)"
-            value={mt5Server}
-            onChange={(e) => setMt5Server(e.target.value)}
-            required
-            autoComplete="off"
-          />
-          <select className="input" value={region} onChange={(e) => setRegion(e.target.value)}>
-            {REGIONS.map((r) => (
-              <option key={r} value={r} className="bg-slate-900">{r}</option>
-            ))}
-          </select>
-          <button className="btn-primary md:col-span-2" disabled={busy}>
-            {busy ? "Deploying bridge and verifying…" : "Connect MT5 account"}
-          </button>
-        </form>
+        {platformBridge ? (
+          <form onSubmit={connectMt5} className="mt-5 grid gap-3 md:grid-cols-3">
+            <input
+              className="input"
+              placeholder="MT5 login (e.g. 40841460)"
+              value={mt5Login}
+              onChange={(e) => setMt5Login(e.target.value)}
+              required
+              inputMode="numeric"
+              autoComplete="off"
+            />
+            <input
+              type="password"
+              className="input"
+              placeholder="MT5 trading (master) password"
+              value={mt5Password}
+              onChange={(e) => setMt5Password(e.target.value)}
+              required
+              autoComplete="new-password"
+            />
+            <input
+              className="input"
+              placeholder="Server (e.g. Deriv-Demo)"
+              value={mt5Server}
+              onChange={(e) => setMt5Server(e.target.value)}
+              required
+              autoComplete="off"
+            />
+            <button className="btn-primary md:col-span-3" disabled={busy}>
+              {busy ? "Connecting and verifying…" : "Connect MT5 account"}
+            </button>
+            <details className="md:col-span-3 text-sm text-slate-400">
+              <summary className="min-h-[44px] cursor-pointer leading-[44px] text-slate-400 hover:text-slate-200">Advanced options (region, own MetaApi token)</summary>
+              <div className="mt-3 grid gap-3 md:grid-cols-2">
+                <label className="text-xs">
+                  <span className="label">MetaApi region</span>
+                  <select className="input" value={region} onChange={(e) => setRegion(e.target.value)}>
+                    {REGIONS.map((r) => (
+                      <option key={r} value={r} className="bg-slate-900">{r}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-xs">
+                  <span className="label">Your own MetaApi token (optional)</span>
+                  <input
+                    type="password"
+                    className="input"
+                    placeholder="Leave empty to use the platform bridge"
+                    value={metaApiToken}
+                    onChange={(e) => setMetaApiToken(e.target.value)}
+                    minLength={8}
+                    autoComplete="off"
+                  />
+                </label>
+              </div>
+            </details>
+          </form>
+        ) : (
+          <>
+            <ol className="mt-3 space-y-1 text-sm text-slate-400">
+              <li>1. Create a free account at <span className="text-slate-200">app.metaapi.cloud</span> and copy your auth token.</li>
+              <li>2. In your MT5 terminal (or the Deriv dashboard) find your <span className="text-slate-200">MT5 login number</span> and <span className="text-slate-200">server name</span> (e.g. <span className="font-mono text-slate-300">Deriv-Demo</span>).</li>
+              <li>3. Use your MT5 <span className="text-slate-200">trading password</span> (master password) — never the investor (read-only) password.</li>
+              <li>4. Pick the MetaApi region closest to you. The account is deployed and verified with a live balance check before it is stored.</li>
+            </ol>
+            <form onSubmit={connectMt5} className="mt-5 grid gap-3 md:grid-cols-2">
+              <input
+                type="password"
+                className="input md:col-span-2"
+                placeholder="MetaApi auth token"
+                value={metaApiToken}
+                onChange={(e) => setMetaApiToken(e.target.value)}
+                required
+                minLength={8}
+                autoComplete="off"
+              />
+              <input
+                className="input"
+                placeholder="MT5 login (e.g. 40841460)"
+                value={mt5Login}
+                onChange={(e) => setMt5Login(e.target.value)}
+                required
+                inputMode="numeric"
+                autoComplete="off"
+              />
+              <input
+                type="password"
+                className="input"
+                placeholder="MT5 trading (master) password"
+                value={mt5Password}
+                onChange={(e) => setMt5Password(e.target.value)}
+                required
+                autoComplete="new-password"
+              />
+              <input
+                className="input"
+                placeholder="MT5 server (e.g. Deriv-Demo)"
+                value={mt5Server}
+                onChange={(e) => setMt5Server(e.target.value)}
+                required
+                autoComplete="off"
+              />
+              <select className="input" value={region} onChange={(e) => setRegion(e.target.value)}>
+                {REGIONS.map((r) => (
+                  <option key={r} value={r} className="bg-slate-900">{r}</option>
+                ))}
+              </select>
+              <button className="btn-primary md:col-span-2" disabled={busy}>
+                {busy ? "Deploying bridge and verifying…" : "Connect MT5 account"}
+              </button>
+            </form>
+            <div className="mt-4 text-xs text-slate-500">
+              Tip for the site owner: setting <span className="font-mono">METAAPI_TOKEN</span> in the hosting environment
+              turns this into a one-step connection (MT5 login, password, server only) for every user.
+            </div>
+          </>
+        )}
         <div className="mt-4 text-xs text-slate-500">
-          Deployment usually takes 10–40 seconds. If the login, password or server name is wrong, MetaApi&apos;s actual
+          Deployment usually takes 10–40 seconds. If the login, password or server name is wrong, the bridge&apos;s actual
           error is shown — no connection is ever simulated.
         </div>
       </section>
