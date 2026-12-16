@@ -67,6 +67,27 @@ Scripts: `npm run build` (prisma generate + next build), `npm run typecheck`, `n
 
 The **first registered user becomes an administrator** (or any email listed in `ADMIN_EMAILS`).
 
+## Deploy online (share with anyone)
+
+The app is a standard Next.js application and deploys free on [Vercel](https://vercel.com) with the PostgreSQL database you already have (e.g. Neon). Anyone with the link can then register and use it from a PC or Android/iPhone browser, and install it as a PWA.
+
+1. Go to **vercel.com → Sign up / Log in with GitHub** (same account as the repo).
+2. **Add New… → Project → Import** `Teedaniel5/Euaggelion-Web` (framework auto-detects as Next.js).
+3. Open **Environment Variables** and add (values match your local `.env`):
+   - `DATABASE_URL` - your Neon connection string. For serverless, use the **pooled** hostname (`...-pooler...neon.tech`) and append `?pgbouncer=true&connection_limit=1`.
+   - `ENCRYPTION_KEY` - the same 64-char hex key you use locally (must stay identical, or previously encrypted credentials cannot be decrypted).
+   - `AUTH_SECRET` - same long random string as locally.
+   - `DERIV_APP_ID`, `DERIV_API_ENDPOINT`, `DERIV_API_BASE`
+   - `AI_PROVIDER=google`, `GEMINI_API_KEY`, optionally `AI_MODEL`
+   - `ADMIN_EMAILS=your@email.com`
+   - Optional bridge: `MT5_BRIDGE_PROVIDER`, `METAAPI_TOKEN`, `METAAPI_ACCOUNT_ID`
+4. Click **Deploy** - the build runs `prisma generate && next build` automatically.
+5. Push the database schema once from your machine: `npx prisma db push` (already done against Neon in this project).
+
+You get a permanent URL like `https://euaggelion-<name>.vercel.app` - share that link. Every deployment of the repo redeploys automatically.
+
+> Note: all users share your Neon database and Gemini quota on the free tiers; each user only ever sees their own accounts and trades.
+
 ## Mobile & PWA
 
 - **Fully responsive** from 360 px phones to 1920 px desktops: single-column stacked layouts on phones, sidebar + multi-column dashboards on desktop.
