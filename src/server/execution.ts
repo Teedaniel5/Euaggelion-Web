@@ -64,6 +64,14 @@ async function resolveRoute(
       where: { id: accountId, userId },
     });
     providerHint = account?.provider ?? providerHint;
+    // An explicitly selected Deriv API/Options account is not an MT5 execution
+    // account. Never fall through to a platform-wide MetaApi account.
+    if (account && account.provider !== "metaapi_mt5") {
+      return {
+        provider: account.provider,
+        message: "This connected account is not an MT5 trading-terminal account. Connect the MT5 login separately through MetaApi before placing orders.",
+      };
+    }
     if (account?.provider === "metaapi_mt5") {
       if (!account.bridgeAccountId || !account.bridgeRegion) {
         return {
