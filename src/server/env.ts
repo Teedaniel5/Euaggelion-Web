@@ -37,7 +37,12 @@ export const integrationStatus = () => ({
 });
 
 export function aiConfig() {
-  if (env.aiProvider === "google" && env.geminiApiKey) {
+  // Resolve the provider from whatever key is actually usable, so a stray or
+  // stale AI_PROVIDER env var can never silently disable the AI layer.
+  const googleUsable = Boolean(env.geminiApiKey);
+  const mistralUsable = Boolean(env.mistralApiKey);
+  const wantGoogle = env.aiProvider === "google" || (!env.mistralApiKey && googleUsable) || (!googleUsable && !mistralUsable && env.aiProvider !== "mistral");
+  if (wantGoogle && googleUsable) {
     return {
       provider: "google" as const,
       url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
@@ -45,12 +50,22 @@ export function aiConfig() {
       model: env.aiModel || "gemini-flash-latest",
     };
   }
-  if (env.aiProvider !== "google" && env.mistralApiKey) {
+  if (!wantGoogle && mistralUsable) {
     return {
       provider: "mistral" as const,
       url: "https://api.mistral.ai/v1/chat/completions",
       key: env.mistralApiKey,
       model: env.aiModel || env.mistralModel,
+    };
+  }
+  // Provider override asked for a provider whose key is missing — fall back to
+  // any usable key instead of disabling the AI entirely.
+  if (googleUsable) {
+    return {
+      provider: "google" as const,
+      url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      key: env.geminiApiKey,
+      model: env.aiModel || "gemini-flash-latest",
     };
   }
   return null;
