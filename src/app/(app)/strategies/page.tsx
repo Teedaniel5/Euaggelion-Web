@@ -127,6 +127,7 @@ export default function StrategiesPage() {
               <button onClick={() => setDetail(null)} className="text-slate-500 hover:text-white">✕</button>
             </div>
             <p className="mt-4 text-sm leading-relaxed text-slate-300">{detail.description}</p>
+            <Mql5Section code={detail.mql5Code} strategyId={detail.id} />
             <div className="mt-6 space-y-4 text-sm">
               <Section title="Methodology" items={[detail.methodology]} />
               <Section title="Suitable market conditions" items={detail.marketConditions} />
@@ -202,6 +203,37 @@ export default function StrategiesPage() {
             </div>
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+function Mql5Section({ code, strategyId }: { code: string | null; strategyId: string }) {
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  if (!code) return null;
+  async function copy() {
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { /* clipboard unavailable */ }
+  }
+  return (
+    <div className="mt-6">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-gold-400">MQL5 source (Expert Advisor)</div>
+          <div className="mt-0.5 text-xs text-slate-500">The exact rules above, written as a standalone MT5 EA - the AI can walk you through it line by line.</div>
+        </div>
+        <div className="flex shrink-0 gap-2">
+          <button className="btn-ghost px-3 py-1.5 text-xs" onClick={() => setOpen((o) => !o)}>{open ? "Hide code" : "View code"}</button>
+          <button className="btn-ghost px-3 py-1.5 text-xs" onClick={copy}>{copied ? "Copied" : "Copy"}</button>
+        </div>
+      </div>
+      {open && (
+        <pre className="mt-3 max-h-96 overflow-auto rounded-xl bg-ink-950 p-4 text-[11px] leading-relaxed text-slate-300 ring-1 ring-white/[0.06]" data-strategy={strategyId}><code>{code}</code></pre>
       )}
     </div>
   );

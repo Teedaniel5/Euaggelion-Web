@@ -1,5 +1,6 @@
 import { prisma } from "../db";
 import { STRATEGY_MAP } from "../strategies/definitions";
+import { MQL5_CODE } from "../strategies/mql5";
 import { evaluateStrategy } from "../strategies/engine";
 import { fetchCandles, symbolLabel } from "../marketData";
 import { ensureRiskSettings, evaluateRisk } from "../risk";
@@ -248,4 +249,16 @@ export async function aiStatus(ctx: ToolContext): Promise<ToolResult> {
   ]);
   const spoken = `Current context - strategy: ${activation?.strategy.name ?? "none selected"}; instrument: ${activation?.instruments[0] ?? "n/a"}; timeframe: ${activation?.timeframe ?? "n/a"}; operating mode: ${settings.operatingMode}; risk per trade: ${settings.riskPercentPerTrade}%; trading ${settings.tradingPaused ? "paused" : "active"}${settings.emergencyStop ? " (EMERGENCY STOP ACTIVE)" : ""}; account: ${account ? `${account.login} (${account.kind})` : "not connected"}; execution bridge: ${env.mt5BridgeProvider === "metaapi" && env.metaapiToken ? "configured" : "not configured (proposals only)"}.`;
   return { ok: true, data: { activation, settings, account }, spoken };
+}
+
+export async function strategyCode(ctx: ToolContext, args: Record<string, unknown>): Promise<ToolResult> {
+  const strategyId = String(args.strategyId ?? "");
+  const definition = STRATEGY_MAP.get(strategyId);
+  if (!definition) {
+    return { ok: false, data: null, spoken: `I could not find a strategy called "${strategyId}". Available: ${[...STRATEGY_MAP.values()].map((s) => s.name).join(", ")}.` };
+  }
+  const code = MQL5_CODE[strategyId];
+  if (!code) return { ok: false, data: null, spoken: `No MQL5 reference source is published for ${definition.name} yet.` };
+  const spoken = `${definition.name} - MQL5 reference source. Methodology: ${definition.methodology} Entry rules: ${definition.entryConditions.join("; ")}. Exits: ${definition.exitConditions.join("; ")}. Stops: ${definition.stopLossRules.join("; ")}. Targets: ${definition.takeProfitRules.join("; ")}. The full MQL5 Expert Advisor source is in the data field and on the Strategy Marketplace page - walk the user through whichever part they ask about.`;
+  return { ok: true, data: { strategyId, name: definition.name, methodology: definition.methodology, mql5: code }, spoken };
 }

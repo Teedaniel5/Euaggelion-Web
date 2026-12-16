@@ -19,12 +19,13 @@ export const PLANS: Plan[] = [
     analysisMode: true,
     semiAuto: false,
     fullAuto: false,
-    backtesting: false,
+    backtesting: true,
     features: [
       "1 active strategy",
       "Analysis mode only",
       "Market data and strategy insights",
       "Deriv MT5 account monitoring",
+      "Backtesting centre",
     ],
   },
   {

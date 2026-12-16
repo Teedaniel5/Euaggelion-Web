@@ -3,7 +3,7 @@ import { prisma } from "../db";
 import { audit } from "../audit";
 import { STRATEGIES, STRATEGY_MAP } from "../strategies/definitions";
 import { ensureRiskSettings } from "../risk";
-import { executeApproved, accountSummary, openPositions, closePositions, setRiskLimits, setTradingPause, performanceSummary, switchStrategy, aiStatus, analyzeMarket, findOpportunity, proposeFromSignal, type ToolContext, type ToolResult } from "./tools";
+import { executeApproved, accountSummary, openPositions, closePositions, setRiskLimits, setTradingPause, performanceSummary, switchStrategy, aiStatus, analyzeMarket, findOpportunity, proposeFromSignal, strategyCode, type ToolContext, type ToolResult } from "./tools";
 
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
@@ -37,6 +37,7 @@ function toolDefinitions() {
     { name: "set_trading_pause", description: "Pause or resume AI trading.", parameters: { type: "object", properties: { paused: { type: "boolean" } } } },
     { name: "performance_summary", description: "Report verified trading performance (win rate, net P/L, daily/weekly/monthly).", parameters: { type: "object", properties: {} } },
     { name: "switch_strategy", description: "Switch the user's active strategy to another activated strategy.", parameters: { type: "object", properties: { strategyId: { type: "string", enum: STRATEGIES.map((s) => s.id) } } } },
+    { name: "strategy_code", description: "Return the MQL5 Expert Advisor reference source and rules for a strategy so you can explain exactly how it works. Requires strategyId.", parameters: { type: "object", properties: { strategyId: { type: "string", enum: STRATEGIES.map((s) => s.id) } } } },
     { name: "ai_status", description: "Report the AI's current trading context (strategy, mode, risk, account).", parameters: { type: "object", properties: {} } },
   ];
   return defs.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
@@ -55,6 +56,7 @@ async function runTool(ctx: ToolContext, name: string, args: Record<string, unkn
     case "set_trading_pause": return setTradingPause(ctx, args);
     case "performance_summary": return performanceSummary(ctx);
     case "switch_strategy": return switchStrategy(ctx, args);
+    case "strategy_code": return strategyCode(ctx, args);
     case "ai_status": return aiStatus(ctx);
     default: return { ok: false, data: null, spoken: `Unknown tool ${name}` };
   }
@@ -67,7 +69,6 @@ async function contextHeader(ctx: ToolContext) {
   ]);
   const parts = [
     `Active strategy: ${activation?.strategy.name ?? "none"}`,
-    activation ? `Rules: ${activation.strategy.methodology}` : "",
     `Instruments: ${activation?.instruments.join(", ") ?? "n/a"}`,
     `Timeframe: ${activation?.timeframe ?? "n/a"}`,
     `Operating mode: ${settings.operatingMode}`,
@@ -89,11 +90,19 @@ export async function runAgent(ctx: ToolContext, history: ChatMessage[]): Promis
   }
   const ai = { ...base };
   let modelRetried = false;
+  // Models already attempted this turn - prevents looping back to an
+  // overloaded or retired model.
+  const triedModels = new Set<string>([base.model]);
+  const nextFallbackModel = (): string | null => {
+    if (base.provider !== "google") return null;
+    const chain = ["gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.0-flash"];
+    return chain.find((m) => !triedModels.has(m)) ?? null;
+  };
 
   // Sanitize history: newer Gemini models reject requests whose final turn is
   // a model (assistant) turn, and empty assistant messages break some parsers.
   const sanitized = history
-    .slice(-12)
+    .slice(-8)
     .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim().length > 0);
   if (!sanitized.length || sanitized[sanitized.length - 1].role !== "user") {
     sanitized.push({ role: "user", content: "Continue." });
@@ -104,7 +113,7 @@ export async function runAgent(ctx: ToolContext, history: ChatMessage[]): Promis
   ];
 
   let content = "";
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 4; i++) {
     let res: Response;
     try {
       res = await fetch(ai.url, {
@@ -117,12 +126,20 @@ export async function runAgent(ctx: ToolContext, history: ChatMessage[]): Promis
           tool_choice: "auto",
           temperature: 0.3,
         }),
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.timeout(25_000),
       });
     } catch (err) {
-      // Network timeouts on the LLM call: retry once, then fail honestly.
+      // Network timeouts on the LLM call: switch to the next fallback model
+      // first (a hung model is a bad model), otherwise retry once.
       if (i === 0) {
-        await new Promise((r) => setTimeout(r, 3000));
+        const fallback = nextFallbackModel();
+        if (fallback) {
+          triedModels.add(fallback);
+          await audit({ userId: ctx.userId, category: "AI_COMMAND", action: "llm_timeout_fallback", detail: { from: ai.model, to: fallback } });
+          ai.model = fallback;
+          continue;
+        }
+        await new Promise((r) => setTimeout(r, 2000));
         continue;
       }
       content = `The AI provider connection timed out. No trading data was fabricated. Please try again.`;
@@ -130,18 +147,31 @@ export async function runAgent(ctx: ToolContext, history: ChatMessage[]): Promis
       return { content, provider: ai.provider, toolCalls };
     }
     if (res.status === 429 || res.status === 503) {
-      // Provider overload / rate limit: back off briefly and retry while we
-      // still have loop iterations left, instead of failing the whole turn.
-      if (i < 4) {
-        await new Promise((r) => setTimeout(r, 4000 * (i + 1)));
+      // Provider overload / rate limit: switch to a different Gemini model
+      // with a short backoff instead of hammering the same overloaded model.
+      const fallback = nextFallbackModel();
+      if (fallback) {
+        triedModels.add(fallback);
+        await audit({ userId: ctx.userId, category: "AI_COMMAND", action: "llm_overload_fallback", detail: { from: ai.model, to: fallback, status: res.status } });
+        ai.model = fallback;
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      if (i < 2) {
+        await new Promise((r) => setTimeout(r, 3000));
         continue;
       }
     }
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      const suggestion = res.status === 404 ? text.match(/models\/([\w.\-]+)/)?.[1] : undefined;
+      // Retired-model 404s name BOTH the bad model and the replacement
+      // ("This model models/X is no longer available ... use models/Y").
+      // Take the LAST model mentioned that differs from the current one.
+      const suggestions = [...text.matchAll(/models\/([\w.\-]+)/g)].map((m) => m[1]).reverse();
+      const suggestion = res.status === 404 ? suggestions.find((m) => m !== ai.model) : undefined;
       if (suggestion && suggestion !== ai.model && !modelRetried) {
         modelRetried = true;
+        triedModels.add(suggestion);
         await audit({ userId: ctx.userId, category: "AI_COMMAND", action: "llm_model_auto_switch", detail: { from: ai.model, to: suggestion } });
         ai.model = suggestion;
         continue;
@@ -336,6 +366,7 @@ async function runToolForFallback(ctx: ToolContext, name: string, args: Record<s
     case "set_trading_pause": return setTradingPause(ctx, args);
     case "performance_summary": return performanceSummary(ctx);
     case "switch_strategy": return switchStrategy(ctx, args);
+    case "strategy_code": return strategyCode(ctx, args);
     case "ai_status": return aiStatus(ctx);
     default: return { ok: false, data: null, spoken: "Unsupported command." };
   }

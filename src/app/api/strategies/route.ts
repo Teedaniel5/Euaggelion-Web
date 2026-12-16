@@ -2,6 +2,7 @@ import { prisma } from "@/server/db";
 import { requireUser } from "@/server/auth";
 import { handle, ok } from "@/server/api";
 import { STRATEGIES } from "@/server/strategies/definitions";
+import { MQL5_CODE } from "@/server/strategies/mql5";
 import { planFor } from "@/server/plans";
 
 export async function GET() {
@@ -15,6 +16,7 @@ export async function GET() {
     const plan = planFor(user.subscription?.tier);
     const strategies = STRATEGIES.map((s) => ({
       ...s,
+      mql5Code: MQL5_CODE[s.id] ?? null,
       enabled: enabledMap.get(s.id) ?? true,
       backtestSummary: dbStrategies.find((d) => d.id === s.id)?.backtestSummary ?? null,
     }));

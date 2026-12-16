@@ -138,7 +138,7 @@ export async function runBacktest(params: {
 }): Promise<BacktestResult> {
   const definition = STRATEGY_MAP.get(params.strategyId);
   if (!definition) throw new Error("Unknown strategy");
-  const snapshot = await fetchCandles(params.instrument, params.timeframe, 1000);
+  const snapshot = await fetchCandles(params.instrument, params.timeframe, 3000);
   if (snapshot.source === "unavailable" || snapshot.candles.length < 100) {
     throw new Error(`Insufficient historical data for ${params.instrument}: ${snapshot.error ?? "no candles returned"}`);
   }

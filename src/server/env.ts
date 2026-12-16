@@ -47,7 +47,7 @@ export function aiConfig() {
       provider: "google" as const,
       url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
       key: env.geminiApiKey,
-      model: env.aiModel || "gemini-flash-latest",
+      model: env.aiModel || "gemini-3.5-flash-lite",
     };
   }
   if (!wantGoogle && mistralUsable) {
@@ -65,7 +65,7 @@ export function aiConfig() {
       provider: "google" as const,
       url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
       key: env.geminiApiKey,
-      model: env.aiModel || "gemini-flash-latest",
+      model: env.aiModel || "gemini-3.5-flash-lite",
     };
   }
   return null;

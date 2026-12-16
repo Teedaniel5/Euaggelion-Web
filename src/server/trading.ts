@@ -249,6 +249,175 @@ export async function approveAndExecute(proposalId: string, userId: string) {
   return { executed: true, message: result.message, trade };
 }
 
+export type ManualTradeInput = {
+  userId: string;
+  instrument: string;
+  direction: TradeDirection;
+  lotSize: number;
+  stopLoss?: number | null;
+  takeProfit?: number | null;
+};
+
+export type ManualSpecPreview = {
+  resolvedSymbol: string | null;
+  minVolume: number;
+  maxVolume: number;
+  volumeStep: number;
+  tickValue: number;
+  tickSize: number;
+  bid: number | null;
+  ask: number | null;
+  spread: number | null;
+  note?: string;
+};
+
+export async function manualInstrumentSpec(
+  userId: string,
+  instrument: string
+): Promise<{ ok: boolean; spec?: ManualSpecPreview; message?: string }> {
+  const account = await getPrimaryAccount(userId);
+  if (!account || account.provider !== "metaapi_mt5" || account.status !== "CONNECTED" ||
+    !account.bridgeAccountId || !account.bridgeRegion || !account.credentialCipher) {
+    return { ok: false, message: "No connected MT5 execution account. Connect your MT5 login on the Accounts page to trade manually." };
+  }
+  const token = decryptSecret({ cipher: account.credentialCipher, iv: account.credentialIv, tag: account.credentialTag });
+  try {
+    const resolved = await resolveMt5Symbol(token, account.bridgeAccountId, account.bridgeRegion, instrument);
+    if (!resolved) {
+      return { ok: false, message: `Instrument ${instrument} was not found on the connected MT5 account. Open your MT5 terminal to see the exact symbols this account can trade.` };
+    }
+    const spec = await getSymbolSpecification(token, account.bridgeAccountId, account.bridgeRegion, resolved);
+    const price = await getSymbolCurrentPrice(token, account.bridgeAccountId, account.bridgeRegion, resolved);
+    if (!spec) {
+      return { ok: false, message: `Broker specification for ${resolved} is unavailable right now.` };
+    }
+    return {
+      ok: true,
+      spec: {
+        resolvedSymbol: resolved,
+        minVolume: spec.minVolume,
+        maxVolume: spec.maxVolume,
+        volumeStep: spec.volumeStep,
+        tickValue: spec.tickValue,
+        tickSize: spec.tickSize,
+        bid: price?.bid ?? null,
+        ask: price?.ask ?? null,
+        spread: price ? Number((price.ask - price.bid).toFixed(6)) : null,
+      },
+    };
+  } catch (err) {
+    return { ok: false, message: `Broker data lookup failed: ${err instanceof Error ? err.message : "unknown error"}` };
+  }
+}
+
+export async function manualTrade(input: ManualTradeInput) {
+  const account = await getPrimaryAccount(input.userId);
+  if (!account || account.provider !== "metaapi_mt5" || account.status !== "CONNECTED" ||
+    !account.bridgeAccountId || !account.bridgeRegion || !account.credentialCipher) {
+    return { executed: false, message: "No connected MT5 execution account. Connect your MT5 login on the Accounts page. This order was NOT sent to any broker.", trade: null };
+  }
+  if (!Number.isFinite(input.lotSize) || input.lotSize <= 0) {
+    return { executed: false, message: "Lot size must be a positive number. This order was NOT sent to any broker.", trade: null };
+  }
+
+  const token = decryptSecret({ cipher: account.credentialCipher, iv: account.credentialIv, tag: account.credentialTag });
+  let resolvedSymbol: string | null = null;
+  let lotSize = input.lotSize;
+  let entryPrice: number | null = null;
+  let riskAmount = Number.MAX_SAFE_INTEGER;
+  const notes: string[] = [];
+
+  try {
+    resolvedSymbol = await resolveMt5Symbol(token, account.bridgeAccountId, account.bridgeRegion, input.instrument);
+    if (!resolvedSymbol) {
+      return { executed: false, message: `Instrument ${input.instrument} was not found on the connected MT5 account. This order was NOT sent to any broker.`, trade: null };
+    }
+    const spec = await getSymbolSpecification(token, account.bridgeAccountId, account.bridgeRegion, resolvedSymbol);
+    const price = await getSymbolCurrentPrice(token, account.bridgeAccountId, account.bridgeRegion, resolvedSymbol);
+    const mid = price ? (price.bid + price.ask) / 2 : NaN;
+    const slDistance = input.stopLoss && Number.isFinite(mid) ? Math.abs(mid - input.stopLoss) : null;
+    if (!spec || !(spec.tickSize > 0) || !(spec.tickValue > 0)) {
+      notes.push("Broker symbol specification is unavailable; refusing to guess monetary risk.");
+    } else {
+      if (!input.lotSize) {
+        notes.push("A lot size is required for manual trades.");
+      }
+      entryPrice = Number(mid.toFixed(spec.tickSize < 0.01 ? 5 : 2));
+      if (slDistance) {
+        const riskPerLot = (slDistance / spec.tickSize) * spec.tickValue;
+        riskAmount = Number((lotSize * riskPerLot).toFixed(2));
+      }
+      // Clamp volume to the broker's own real limits.
+      const step = spec.volumeStep > 0 ? spec.volumeStep : 0.01;
+      lotSize = Math.max(spec.minVolume, Math.min(lotSize, spec.maxVolume > 0 ? spec.maxVolume : lotSize));
+      lotSize = Math.round(lotSize / step) * step;
+      lotSize = Number(lotSize.toFixed(2));
+      if (lotSize !== input.lotSize) {
+        notes.push(`Volume adjusted to the broker's real limits: ${lotSize} lots (min ${spec.minVolume}, max ${spec.maxVolume}, step ${step}).`);
+      }
+    }
+  } catch (err) {
+    return { executed: false, message: `Broker data lookup failed: ${err instanceof Error ? err.message : "unknown error"}. This order was NOT sent to any broker.`, trade: null };
+  }
+
+  const decision = await evaluateRisk(input.userId, {
+    instrument: input.instrument,
+    direction: input.direction,
+    lotSize,
+    stopLoss: input.stopLoss ?? null,
+    takeProfit: input.takeProfit ?? null,
+    entryPrice,
+    riskAmount,
+    source: "MANUAL",
+    strategyId: null,
+  });
+  for (const note of notes) decision.violations.push(note);
+
+  if (!decision.approved) {
+    await audit({
+      userId: input.userId,
+      category: "TRADE_PROPOSAL",
+      action: "manual_trade_rejected_by_risk",
+      detail: { instrument: input.instrument, direction: input.direction, lotSize, violations: decision.violations },
+    });
+    return { executed: false, message: `The risk engine rejected this manual trade. ${decision.violations.join(" ")}`, trade: null, decision };
+  }
+
+  const result = await executeOrder({
+    userId: input.userId,
+    accountId: account.id,
+    instrument: input.instrument,
+    direction: input.direction,
+    lotSize,
+    stopLoss: input.stopLoss ?? null,
+    takeProfit: input.takeProfit ?? null,
+  });
+  if (!result.executed) {
+    return { executed: false, message: result.message, trade: null };
+  }
+
+  const trade = await prisma.trade.create({
+    data: {
+      userId: input.userId,
+      accountId: account.id,
+      proposalId: null,
+      brokerTicket: result.ticket ?? null,
+      instrument: input.instrument,
+      direction: input.direction,
+      lotSize,
+      entryPrice: result.filledPrice ?? entryPrice ?? 0,
+      currentPrice: result.filledPrice ?? entryPrice ?? 0,
+      stopLoss: input.stopLoss ?? null,
+      takeProfit: input.takeProfit ?? null,
+      status: "OPEN",
+      source: "MANUAL",
+      executionNote: `Manual order filled via ${result.provider}. ${result.message}`,
+    },
+  });
+  await notify(input.userId, "TRADE_OPENED", `Manual trade opened: ${input.direction} ${input.instrument}`, `Ticket ${result.ticket || "n/a"} at ${result.filledPrice ?? "market"}`);
+  return { executed: true, message: result.message, trade, specNote: notes.join(" ") };
+}
+
 export async function closeAiTrades(userId: string, tradeIds?: string[]) {
   const where = tradeIds?.length
     ? { id: { in: tradeIds }, userId, status: "OPEN" as const }

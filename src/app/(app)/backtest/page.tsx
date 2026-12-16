@@ -93,6 +93,9 @@ export default function BacktestPage() {
       {result && (
         <section className="space-y-5 animate-fade-up">
           <div className="card border-azure-500/30 p-4 text-xs text-azure-200">{result.disclaimer}</div>
+          <div className="card p-4 text-xs text-slate-400">
+            Data source: <span className="font-mono text-profit">{result.source === "deriv_api" ? "LIVE Deriv market data" : result.source}</span> · {result.candlesTested} candles tested · {result.instrument} on {result.timeframe}
+          </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
               { l: "Total trades", v: result.totalTrades },
