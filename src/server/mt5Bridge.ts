@@ -86,6 +86,19 @@ async function createWithRetry(input: ProvisionInput): Promise<Record<string, an
     // detection find Deriv servers quickly.
     keywords: ["Deriv", "Deriv Limited", "Deriv (SVG) LLC"],
   };
+  // Idempotent reconnect: if an account with the same login+server already
+  // exists for this MetaApi token, reuse it instead of creating duplicates
+  // (repeated attempts would otherwise exhaust the free-tier quota).
+  const existing = await metaApiFetch(`${PROVISIONING}/users/current/accounts`, input.authToken).catch(() => null);
+  const existingList = Array.isArray(existing) ? (existing as Record<string, any>[]) : [];
+  const match = existingList.find(
+    (a) => String(a.login ?? "") === String(input.login) && String(a.server ?? "") === input.server
+  );
+  if (match) {
+    const reusedId = String(match._id ?? match.id ?? "");
+    if (reusedId) return { _id: reusedId, state: String(match.state ?? ""), region: match.region };
+  }
+
   // Reuse one transaction id across retries — required by MetaApi so 202
   // responses poll the same logical request instead of starting a new one.
   const txnId = transactionId();
