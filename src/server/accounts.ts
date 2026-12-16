@@ -108,7 +108,7 @@ export async function connectMt5Account(
   input: ProvisionInput
 ): Promise<Mt5ConnectResult> {
   try {
-    const { bridgeAccountId, info } = await provisionMetaApiAccount(input);
+    const { bridgeAccountId, region: actualRegion, info } = await provisionMetaApiAccount(input);
     const serverName = (info.server ?? input.server ?? "").toString();
     // Do not silently classify an unknown server as REAL. Require an explicit
     // demo/virtual or real/live marker until the broker provides authoritative
@@ -130,7 +130,7 @@ export async function connectMt5Account(
         provider: "metaapi_mt5",
         login: input.login,
         bridgeAccountId,
-        bridgeRegion: input.region || "new-york",
+        bridgeRegion: actualRegion,
         mt5Server: serverName || input.server,
         kind,
         status: "CONNECTED",
@@ -150,7 +150,7 @@ export async function connectMt5Account(
       },
       update: {
         bridgeAccountId,
-        bridgeRegion: input.region || "new-york",
+        bridgeRegion: actualRegion,
         mt5Server: serverName || input.server,
         kind,
         status: "CONNECTED",

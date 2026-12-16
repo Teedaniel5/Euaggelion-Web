@@ -120,7 +120,7 @@ async function createWithRetry(input: ProvisionInput): Promise<Record<string, an
   throw new DerivError("MetaApiError", `MetaApi account setup is taking longer than expected (${lastMessage || "no response detail"}). Please wait a minute and try connecting again.`);
 }
 
-export async function provisionMetaApiAccount(input: ProvisionInput): Promise<{ bridgeAccountId: string; info: BridgeAccountInfo }> {
+export async function provisionMetaApiAccount(input: ProvisionInput): Promise<{ bridgeAccountId: string; region: string; info: BridgeAccountInfo }> {
   const created = await createWithRetry(input);
   const bridgeAccountId = String(created._id ?? created.id ?? "");
   if (!bridgeAccountId) {
@@ -137,10 +137,14 @@ export async function provisionMetaApiAccount(input: ProvisionInput): Promise<{ 
 
   const deadline = Date.now() + 120_000;
   let state = "";
+  let actualRegion = input.region || "new-york";
   while (Date.now() < deadline) {
     await sleep(4000);
     const acct = await metaApiFetch(`${PROVISIONING}/users/current/accounts/${bridgeAccountId}`, input.authToken);
     state = String(acct.state ?? "");
+    // MetaApi may deploy the account to a different region than requested —
+    // always use the region from the account entity itself.
+    if (typeof acct.region === "string" && acct.region) actualRegion = acct.region;
     if (state === "DEPLOYED") break;
     if (state === "DEPLOY_FAILED" || state === "CREATE_FAILED") {
       throw new DerivError("MetaApiError", `MetaApi deployment failed with state ${state}. Check your MT5 login, password and server name.`);
@@ -150,11 +154,26 @@ export async function provisionMetaApiAccount(input: ProvisionInput): Promise<{ 
     throw new DerivError("MetaApiError", "MetaApi deployment timed out. The account may still come online; try Sync later.");
   }
 
-  const info = await metaApiFetch(
-    `${clientApiHost(input.region)}/users/current/accounts/${bridgeAccountId}/account-info`,
-    input.authToken
-  );
-  return { bridgeAccountId, info: info as BridgeAccountInfo };
+  // The freshly deployed connection can take a few seconds to become reachable
+  // on the regional client API — retry a handful of times before giving up.
+  let info: Record<string, any> | null = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt > 0) await sleep(5000);
+    try {
+      info = await metaApiFetch(
+        `${clientApiHost(actualRegion)}/users/current/accounts/${bridgeAccountId}/account-info`,
+        input.authToken
+      );
+      break;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (attempt === 3 || !/404|not found/i.test(message)) throw err;
+    }
+  }
+  if (!info) {
+    throw new DerivError("MetaApiError", "MetaApi deployed your account but the connection is still starting up. Please try connecting again in a minute.");
+  }
+  return { bridgeAccountId, region: actualRegion, info: info as BridgeAccountInfo };
 }
 
 export async function getBridgeAccountInfo(authToken: string, bridgeAccountId: string, region: string): Promise<BridgeAccountInfo> {
