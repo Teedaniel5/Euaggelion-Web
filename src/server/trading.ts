@@ -199,10 +199,10 @@ export async function closeAiTrades(userId: string, tradeIds?: string[]) {
   const results: { tradeId: string; closed: boolean; message: string }[] = [];
   for (const t of trades) {
     if (!t.brokerTicket) {
-      const message = "Trade has no broker ticket.";
+      const message = "Trade has no broker ticket; it cannot be closed through the broker bridge. The local position remains OPEN.";
       await prisma.trade.update({
         where: { id: t.id },
-        data: { status: "CLOSED", closedAt: new Date(), closedPnl: t.floatingPnl, executionNote: message },
+        data: { executionNote: message },
       });
       results.push({ tradeId: t.id, closed: false, message });
       continue;
