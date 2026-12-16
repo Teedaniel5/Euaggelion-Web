@@ -69,7 +69,9 @@ export async function getSessionUser() {
       where: { id: session.userId },
       include: { subscription: true, riskSettings: true },
     });
-  } catch {
+  } catch (error) {
+    // Never hide infrastructure failures behind a "not signed in" redirect.
+    console.error("[auth] session lookup failed:", error instanceof Error ? error.message : error);
     return null;
   }
 }
