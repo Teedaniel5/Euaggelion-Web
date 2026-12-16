@@ -27,6 +27,30 @@ export async function POST(req: Request) {
     if (dbStrategy && !dbStrategy.enabled) {
       return ok({ error: "This strategy is currently disabled by administrators" }, { status: 403 });
     }
+    if (!dbStrategy) {
+      // Self-seed the catalog entry so the activation foreign key is satisfied
+      // even if the strategy catalog has never been populated.
+      await prisma.strategy.create({
+        data: {
+          id: definition.id,
+          name: definition.name,
+          tagline: definition.tagline,
+          description: definition.description,
+          methodology: definition.methodology,
+          marketConditions: definition.marketConditions,
+          instruments: definition.instruments,
+          timeframes: definition.timeframes,
+          indicators: definition.indicators,
+          entryConditions: definition.entryConditions,
+          exitConditions: definition.exitConditions,
+          stopLossRules: definition.stopLossRules,
+          takeProfitRules: definition.takeProfitRules,
+          riskLevel: definition.riskLevel,
+          defaultConfig: definition.defaultConfig as object,
+          enabled: true,
+        },
+      });
+    }
 
     const plan = planFor(user.subscription?.tier);
     const activations = await prisma.strategyActivation.findMany({ where: { userId: user.id } });
